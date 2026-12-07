@@ -35,7 +35,7 @@ export default function Sidebar({ view, setView, open, allowedViews, user }: Pro
       className="flex flex-col shrink-0 overflow-hidden transition-all duration-300"
       style={{
         width: open ? 256 : 72,
-        background: "linear-gradient(180deg, #007338 0%, #00A651 100%)",
+        background: "linear-gradient(180deg, var(--sidebar-top) 0%, var(--sidebar-bottom) 100%)",
       }}
     >
       {/* Logo */}

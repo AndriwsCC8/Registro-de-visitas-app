@@ -1,188 +1,186 @@
-import { useState } from "react";
-import { BarChart, HBarChart, LineChart } from "./Charts";
+import { useState, type FormEvent } from "react";
+import ReportAnalytics from "./ReportAnalytics";
+import ReportAudit from "./ReportAudit";
+import { button, control, displayName, Field, formatDate, pageQuery, Pager, panel, primary,
+  RemoteState, statuses, useResource, type CatalogItem, type Page, type ScreenProps, type Visit } from "./liveRecords";
 
-const monthlyData = [
-  { mes: "Abr", entradas: 820, salidas: 810, promedio: 27 },
-  { mes: "May", entradas: 940, salidas: 930, promedio: 30 },
-  { mes: "Jun", entradas: 870, salidas: 860, promedio: 29 },
-  { mes: "Jul", entradas: 1020, salidas: 1005, promedio: 33 },
-  { mes: "Ago", entradas: 980, salidas: 975, promedio: 32 },
-  { mes: "Sep", entradas: 1150, salidas: 1100, promedio: 38 },
-];
+interface ReportVisit extends Visit {
+  branch: CatalogItem;
+  registered_by: { id: number; first_name: string; last_name: string };
+  visitor: Visit["visitor"] & { identification: string | null };
+  cancellation_reason: string | null;
+}
 
-const deptData = [
-  { dept: "Área Médica", visitas: 412 },
-  { dept: "Administración", visitas: 287 },
-  { dept: "Dirección", visitas: 156 },
-  { dept: "TI", visitas: 134 },
-  { dept: "RRHH", visitas: 98 },
-  { dept: "Finanzas", visitas: 73 },
-];
+const groupLabels = {
+  status: "Estado",
+  reason: "Motivo",
+  registered_by: "Usuario que registró",
+  branch: "Sucursal",
+} as const;
 
-const hourlyData = [
-  { hora: "7am", visitas: 12 },
-  { hora: "8am", visitas: 45 },
-  { hora: "9am", visitas: 68 },
-  { hora: "10am", visitas: 72 },
-  { hora: "11am", visitas: 55 },
-  { hora: "12pm", visitas: 30 },
-  { hora: "1pm", visitas: 28 },
-  { hora: "2pm", visitas: 60 },
-  { hora: "3pm", visitas: 65 },
-  { hora: "4pm", visitas: 48 },
-  { hora: "5pm", visitas: 22 },
-  { hora: "6pm", visitas: 8 },
-];
+type Group = keyof typeof groupLabels;
+interface Summary {
+  group_by: Group;
+  items: { code: string; label: string; total: number }[];
+}
 
-const reportList = [
-  { name: "Reporte Mensual - Agosto 2026", type: "PDF", size: "1.2 MB", date: "01 Sep 2026", status: "Disponible" },
-  { name: "Estadísticas de Visitas - Q2 2026", type: "Excel", size: "842 KB", date: "01 Jul 2026", status: "Disponible" },
-  { name: "Visitantes Frecuentes - Semana 36", type: "PDF", size: "380 KB", date: "07 Sep 2026", status: "Disponible" },
-  { name: "Reporte de Incidentes - Agosto 2026", type: "PDF", size: "215 KB", date: "02 Sep 2026", status: "Disponible" },
-  { name: "Reporte Anual 2025", type: "Excel", size: "4.1 MB", date: "15 Ene 2026", status: "Disponible" },
-];
+const counts = new Intl.NumberFormat("es-DO");
+const identifiers = "[1-9][0-9]{0,18}";
 
-export default function Reports({ canExport }: { canExport: boolean }) {
-  const [tab, setTab] = useState<"graficas" | "reportes">("graficas");
-  const [period, setPeriod] = useState("Sep 2026");
+export default function Reports({ token, permissions, onUnauthorized, branchName }: ScreenProps & { branchName?: string }) {
+  const global = permissions.includes("VIEW_GLOBAL_REPORTS");
+  const canReport = global || permissions.includes("VIEW_REPORTS");
+  const canAudit = permissions.includes("VIEW_AUDIT_LOGS");
+  const [tab, setTab] = useState<"analytics" | "detail" | "summary" | "audit">(canReport ? "analytics" : "audit");
+  const [page, setPage] = useState(1);
+  const [group, setGroup] = useState<Group>("status");
+  const [filters, setFilters] = useState<Record<string, string>>({});
+  const [filterError, setFilterError] = useState("");
+  const [selected, setSelected] = useState<number | null>(null);
+  const showFilters = tab === "detail" || tab === "summary";
+  const branches = useResource<CatalogItem[]>(global && showFilters ? "/branches" : null, token, onUnauthorized);
+  const reasons = useResource<CatalogItem[]>(showFilters ? "/visit-reasons" : null, token, onUnauthorized);
+  const detail = useResource<Page<ReportVisit>>(tab === "detail" ? "/reports/visits?" + pageQuery(page, filters) : null, token, onUnauthorized);
+  const summaryQuery = new URLSearchParams({ ...filters, group_by: group });
+  const summary = useResource<Summary>(tab === "summary" ? "/reports/visits/summary?" + summaryQuery : null, token, onUnauthorized);
 
-  return (
-    <div className="space-y-5">
-      {/* Tabs */}
-      <div className="flex items-center justify-between">
-        <div className="flex gap-1 rounded-xl p-1 bg-white border" style={{ borderColor: "#D1DDED" }}>
-          {(["graficas", "reportes"] as const).map((t) => (
-            <button
-              key={t}
-              onClick={() => setTab(t)}
-              className="px-4 py-2 rounded-lg text-sm font-semibold transition-all"
-              style={{
-                background: tab === t ? "#00A651" : "transparent",
-                color: tab === t ? "#fff" : "#5A7099",
-              }}
-            >
-              {t === "graficas" ? "Gráficas y Análisis" : "Reportes Generados"}
-            </button>
-          ))}
+  function changePage(next: number) {
+    setSelected(null);
+    setPage(next);
+  }
+
+  function applyFilters(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const next: Record<string, string> = {};
+    for (const name of ["status", "reason_id", "visitor_id", "registered_by_user_id", "branch_id", "search"]) {
+      const value = String(fields.get(name) ?? "").trim();
+      if (value && (name !== "branch_id" || global)) next[name] = value;
+    }
+    const from = String(fields.get("date_from") ?? "");
+    const to = String(fields.get("date_to") ?? "");
+    const start = from ? new Date(from) : null;
+    const end = to ? new Date(to) : null;
+    if ((start && !Number.isFinite(start.getTime())) || (end && !Number.isFinite(end.getTime())) || (start && end && start >= end)) {
+      setFilterError("El fin del período debe ser posterior al inicio. La fecha final es exclusiva.");
+      return;
+    }
+    if (start) next.date_from = start.toISOString();
+    if (end) next.date_to = end.toISOString();
+    setFilters(next);
+    setFilterError("");
+    changePage(1);
+  }
+
+  const selectedVisit = detail.data?.items.find((visit) => visit.id === selected);
+
+  return <div className="space-y-4 text-foreground">
+    <nav aria-label="Vistas del reporte" className="inline-flex flex-wrap gap-1 rounded-xl border border-border bg-card p-1">
+      {([["analytics", "Gráficas y Análisis"], ["detail", "Reporte detallado"], ["summary", "Resumen"], ["audit", "Auditoría"]] as const)
+        .filter(([view]) => view === "audit" ? canAudit : canReport).map(([view, label]) =>
+        <button key={view} type="button" aria-pressed={tab === view} onClick={() => setTab(view)}
+          className={tab === view ? primary + " bg-brand-action" : "rounded-lg px-4 py-2 text-sm font-semibold text-muted-foreground"}>
+          {label}
+        </button>)}
+    </nav>
+    {tab === "audit" && <ReportAudit token={token} onUnauthorized={onUnauthorized} />}
+    {tab === "analytics" && <ReportAnalytics token={token} onUnauthorized={onUnauthorized} />}
+    {showFilters && <>
+    <section className={panel} aria-label="Filtros de reportería">
+      <h2 className="font-bold">Reporte de visitas</h2>
+      <p className="text-sm text-muted-foreground">{global ? "Alcance global" : branchName || "Sucursal asignada"}</p>
+      <form className="space-y-3" onSubmit={applyFilters} onReset={() => { setFilters({}); setFilterError(""); changePage(1); }}>
+        <div className="grid gap-3 md:grid-cols-3">
+          <Field label="Buscar"><input className={control} name="search" maxLength={100} placeholder="Visitante, empresa o destino" /></Field>
+          <Field label="Inicio (hora local)"><input className={control} type="datetime-local" name="date_from" /></Field>
+          <Field label="Fin exclusivo (hora local)"><input className={control} type="datetime-local" name="date_to" /></Field>
+          <Field label="Estado"><select className={control} name="status" defaultValue="">
+            <option value="">Todos</option>
+            {Object.entries(statuses).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+          </select></Field>
+          <Field label="Motivo"><select className={control} name="reason_id" defaultValue="">
+            <option value="">Todos</option>
+            {reasons.data?.map((reason) => <option key={reason.id} value={reason.id}>{reason.name}</option>)}
+          </select></Field>
+          {global && <Field label="Sucursal"><select className={control} name="branch_id" defaultValue="">
+            <option value="">Todas</option>
+            {branches.data?.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+          </select></Field>}
+          <Field label="ID de visitante"><input className={control} name="visitor_id" inputMode="numeric" maxLength={19} pattern={identifiers} /></Field>
+          <Field label="ID de quien registró"><input className={control} name="registered_by_user_id" inputMode="numeric" maxLength={19} pattern={identifiers} /></Field>
         </div>
+        <RemoteState {...reasons} />
+        {global && <RemoteState {...branches} />}
+        {filterError && <p role="alert" className="text-sm text-danger-text">{filterError}</p>}
+        <div className="flex flex-wrap gap-2"><button className={primary}>Aplicar filtros</button>
+          <button type="reset" className={button}>Limpiar</button></div>
+      </form>
+    </section>
 
-        <div className="flex items-center gap-3">
-          <select
-            value={period}
-            onChange={(e) => setPeriod(e.target.value)}
-            className="px-3 py-2 rounded-xl border text-sm outline-none"
-            style={{ borderColor: "#D1DDED", color: "#0D1B3E" }}
-          >
-            <option>Sep 2026</option>
-            <option>Ago 2026</option>
-            <option>Jul 2026</option>
-          </select>
-          {canExport && <button className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold text-white" style={{ background: "#00A651" }}>
-            <span className="material-symbols-outlined" style={{ fontSize: 18 }}>download</span>
-            Exportar
-          </button>}
-        </div>
-      </div>
-
-      {tab === "graficas" && (
-        <div className="space-y-4">
-          {/* KPIs */}
-          <div className="grid grid-cols-4 gap-4">
-            {[
-              { label: "Total Visitas (Sep)", value: "1,150", sub: "vs. 980 ago", up: true },
-              { label: "Promedio Diario", value: "38", sub: "vs. 32 ago", up: true },
-              { label: "Tiempo Prom. Visita", value: "1h 22m", sub: "vs. 1h 35m ago", up: false },
-              { label: "Visitantes Únicos", value: "642", sub: "vs. 581 ago", up: true },
-            ].map((k) => (
-              <div key={k.label} className="bg-white rounded-2xl p-4 border" style={{ borderColor: "#D1DDED" }}>
-                <p className="text-xs mb-1" style={{ color: "#5A7099" }}>{k.label}</p>
-                <p className="text-2xl font-extrabold" style={{ color: "#0D1B3E", fontFamily: "Nunito" }}>{k.value}</p>
-                <div className="flex items-center gap-1 mt-1">
-                  <span className="material-symbols-outlined" style={{ fontSize: 14, color: k.up ? "#00A651" : "#F59E0B" }}>
-                    {k.up ? "trending_up" : "trending_down"}
-                  </span>
-                  <span className="text-xs" style={{ color: k.up ? "#00A651" : "#F59E0B" }}>{k.sub}</span>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {/* Area + Bar */}
-          <div className="grid grid-cols-2 gap-4">
-            <div className="bg-white rounded-2xl p-5 border" style={{ borderColor: "#D1DDED" }}>
-              <h3 className="font-bold text-sm mb-4" style={{ color: "#0D1B3E", fontFamily: "Nunito" }}>Tendencia Mensual (Entradas)</h3>
-              <LineChart data={monthlyData.map((d) => ({ label: d.mes, value: d.entradas }))} color="#00A651" height={200} fill />
-            </div>
-
-            <div className="bg-white rounded-2xl p-5 border" style={{ borderColor: "#D1DDED" }}>
-              <h3 className="font-bold text-sm mb-4" style={{ color: "#0D1B3E", fontFamily: "Nunito" }}>Visitas por Departamento</h3>
-              <HBarChart data={deptData.map((d) => ({ label: d.dept, value: d.visitas }))} color="#00A651" height={200} />
-            </div>
-          </div>
-
-          {/* Hourly */}
-          <div className="bg-white rounded-2xl p-5 border" style={{ borderColor: "#D1DDED" }}>
-            <h3 className="font-bold text-sm mb-4" style={{ color: "#0D1B3E", fontFamily: "Nunito" }}>Flujo de Visitas por Hora del Día</h3>
-            <LineChart data={hourlyData.map((d) => ({ label: d.hora, value: d.visitas }))} color="#00A651" height={160} />
-          </div>
-        </div>
-      )}
-
-      {tab === "reportes" && (
-        <div className="bg-white rounded-2xl border overflow-hidden" style={{ borderColor: "#D1DDED" }}>
-          <div className="px-5 py-4 border-b flex items-center justify-between" style={{ borderColor: "#D1DDED" }}>
-            <h3 className="font-bold" style={{ color: "#0D1B3E", fontFamily: "Nunito" }}>Reportes Disponibles</h3>
-            {canExport && <button className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold text-white" style={{ background: "#00A651" }}>
-              <span className="material-symbols-outlined" style={{ fontSize: 17 }}>add</span>
-              Generar Reporte
-            </button>}
-          </div>
-          <table className="w-full">
-            <thead>
-              <tr style={{ background: "#F8FAFC" }}>
-                {["Nombre", "Tipo", "Tamaño", "Fecha", "Estado", "Acción"].filter((h) => canExport || h !== "Acción").map((h) => (
-                  <th key={h} className="px-5 py-3 text-left text-xs font-semibold" style={{ color: "#5A7099" }}>{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {reportList.map((r, i) => (
-                <tr key={i} className="border-t" style={{ borderColor: "#F0F4F9" }}
-                  onMouseEnter={(e) => (e.currentTarget.style.background = "#F8FAFC")}
-                  onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-                >
-                  <td className="px-5 py-3">
-                    <div className="flex items-center gap-2">
-                      <span className="material-symbols-outlined" style={{ fontSize: 20, color: r.type === "PDF" ? "#DC2626" : "#16A34A" }}>
-                        {r.type === "PDF" ? "picture_as_pdf" : "table_chart"}
-                      </span>
-                      <span className="text-sm font-medium" style={{ color: "#0D1B3E" }}>{r.name}</span>
-                    </div>
-                  </td>
-                  <td className="px-5 py-3">
-                    <span className="text-xs font-semibold px-2 py-0.5 rounded" style={{ background: r.type === "PDF" ? "#FEE2E2" : "#E8F5EE", color: r.type === "PDF" ? "#DC2626" : "#00A651" }}>{r.type}</span>
-                  </td>
-                  <td className="px-5 py-3 text-sm" style={{ color: "#5A7099" }}>{r.size}</td>
-                  <td className="px-5 py-3 text-sm" style={{ color: "#5A7099" }}>{r.date}</td>
-                  <td className="px-5 py-3">
-                    <span className="text-xs font-semibold px-2.5 py-1 rounded-full" style={{ background: "#E8F5EE", color: "#00A651" }}>{r.status}</span>
-                  </td>
-                  {canExport && <td className="px-5 py-3">
-                    <div className="flex gap-2">
-                      <button className="p-1.5 rounded-lg hover:bg-[#E8EFF8] transition-colors">
-                        <span className="material-symbols-outlined" style={{ fontSize: 18, color: "#00A651" }}>download</span>
-                      </button>
-                      <button className="p-1.5 rounded-lg hover:bg-[#E8EFF8] transition-colors">
-                        <span className="material-symbols-outlined" style={{ fontSize: 18, color: "#5A7099" }}>share</span>
-                      </button>
-                    </div>
-                  </td>}
-                </tr>
-              ))}
-            </tbody>
+    {tab === "detail" ? <section className={panel} aria-label="Detalle del reporte">
+      <RemoteState {...detail} />
+      {detail.data && <>
+        {detail.data.items.length ? <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-surface-raised text-muted-foreground"><tr>
+              {["Visitante", "Sucursal", "Motivo", "Entrada", "Salida", "Estado", "Detalle"].map((title) =>
+                <th className="px-3 py-2" key={title} scope="col">{title}</th>)}
+            </tr></thead>
+            <tbody>{detail.data.items.map((visit) => <tr key={visit.id} className="border-t border-line-soft">
+              <td className="px-3 py-2">{displayName(visit.visitor)}</td>
+              <td className="px-3 py-2">{visit.branch.name}</td>
+              <td className="px-3 py-2">{visit.reason.name}</td>
+              <td className="px-3 py-2">{formatDate(visit.entry_at)}</td>
+              <td className="px-3 py-2">{formatDate(visit.exit_at)}</td>
+              <td className="px-3 py-2">{statuses[visit.status] ?? visit.status}</td>
+              <td className="px-3 py-2"><button type="button" className={button} aria-expanded={selected === visit.id}
+                onClick={() => setSelected(selected === visit.id ? null : visit.id)}>Ver #{visit.id}</button></td>
+            </tr>)}</tbody>
           </table>
+        </div> : <p className="text-sm text-muted-foreground">No hay visitas para los filtros aplicados.</p>}
+        <Pager page={page} total={detail.data.total} onPage={changePage} />
+      </>}
+      {selectedVisit && <section className="space-y-2 border-t border-border pt-3" aria-label="Información de la visita">
+        <h3 className="font-bold">Visita #{selectedVisit.id} · {displayName(selectedVisit.visitor)}</h3>
+        <dl className="grid gap-2 text-sm sm:grid-cols-2">
+          {[
+            ["Identificación", selectedVisit.visitor.identification], ["Registró", displayName(selectedVisit.registered_by)],
+            ["Destino", selectedVisit.destination], ["Persona visitada", selectedVisit.visited_person],
+            ["Notas", selectedVisit.notes], ["Motivo de cancelación", selectedVisit.cancellation_reason],
+          ].map(([label, value]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd>{value || "—"}</dd></div>)}
+        </dl>
+      </section>}
+    </section> : <section className={panel} aria-label="Resumen agrupado">
+      <div className="max-w-xs"><Field label="Agrupar por">
+        <select className={control} value={group} onChange={(event) => setGroup(event.target.value as Group)}>
+          {Object.entries(groupLabels).filter(([code]) => global || code !== "branch")
+            .map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+        </select>
+      </Field></div>
+      <RemoteState {...summary} />
+      {summary.data && <GroupCounts summary={summary.data} />}
+    </section>}
+    </>}
+  </div>;
+}
+
+function GroupCounts({ summary }: { summary: Summary }) {
+  if (!summary.items.length) return <p className="text-sm text-muted-foreground">No hay resultados para esta agrupación.</p>;
+  const items = [...summary.items].sort((a, b) => b.total - a.total || a.label.localeCompare(b.label, "es-DO"));
+  const highest = Math.max(items[0].total, 1);
+  return <table className="w-full text-left text-sm">
+    <thead className="bg-surface-raised text-muted-foreground"><tr>
+      <th scope="col" className="px-3 py-2">{groupLabels[summary.group_by]}</th>
+      <th scope="col" className="px-3 py-2">Visitas</th>
+    </tr></thead>
+    <tbody>{items.map((item) => <tr key={item.code} className="border-t border-line-soft">
+      <th scope="row" className="px-3 py-2 font-medium">{summary.group_by === "status" ? statuses[item.code] ?? item.label : item.label}</th>
+      <td className="px-3 py-2"><div className="flex items-center gap-3">
+        <div className="h-2 min-w-12 max-w-xs flex-1 rounded-full bg-secondary" aria-hidden="true">
+          <div className="h-full rounded-full bg-brand-strong" style={{ width: `${item.total / highest * 100}%` }} />
         </div>
-      )}
-    </div>
-  );
+        <span className="tabular-nums">{counts.format(item.total)}</span>
+      </div></td>
+    </tr>)}</tbody>
+  </table>;
 }

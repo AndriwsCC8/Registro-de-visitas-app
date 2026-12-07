@@ -1,4 +1,7 @@
+import { useState } from "react";
 import type { View, AppUser } from "../App";
+import RecordDialog from "./RecordDialog";
+import ThemeToggle, { type ThemeControl } from "./ThemeToggle";
 
 const viewTitles: Record<View, string> = {
   dashboard: "Dashboard",
@@ -17,68 +20,63 @@ interface Props {
   setSidebarOpen: (v: boolean) => void;
   user: AppUser;
   onLogout: () => void;
+  theme: ThemeControl;
 }
 
-export default function Header({ view, sidebarOpen, setSidebarOpen, user, onLogout }: Props) {
+export default function Header({ view, sidebarOpen, setSidebarOpen, user, onLogout, theme }: Props) {
+  const [confirmLogout, setConfirmLogout] = useState(false);
   const now = new Date();
   const dateStr = now.toLocaleDateString("es-DO", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
 
+  const nameParts = user.name.trim().split(/\s+/);
+  const initials = (nameParts.length > 1 ? nameParts[0].charAt(0) + nameParts[1].charAt(0) : user.name.slice(0, 2)).toUpperCase();
+  const accountContext = user.role + " - " + user.branch;
+
   return (
-    <header className="shrink-0 bg-white border-b flex items-center justify-between px-6 py-3" style={{ borderColor: "#D1DDED" }}>
+    <header className="shrink-0 bg-card border-b flex items-center justify-between px-6 py-3 border-border">
       <div className="flex items-center gap-4">
         <button
           onClick={() => setSidebarOpen(!sidebarOpen)}
-          className="p-1.5 rounded-lg transition-colors hover:bg-[#E8EFF8]"
+          className="p-1.5 rounded-lg transition-colors hover:bg-secondary"
         >
-          <span className="material-symbols-outlined" style={{ fontSize: 22, color: "#5A7099" }}>
+          <span className="material-symbols-outlined" style={{ fontSize: 22, color: "var(--muted-foreground)" }}>
             {sidebarOpen ? "menu_open" : "menu"}
           </span>
         </button>
         <div>
-          <h1 className="font-bold text-lg leading-tight" style={{ color: "#00A651", fontFamily: "Nunito, sans-serif" }}>
+          <h1 className="font-bold text-lg leading-tight" style={{ color: "var(--brand-secondary)", fontFamily: "Nunito, sans-serif" }}>
             {viewTitles[view]}
           </h1>
-          <p className="text-xs capitalize" style={{ color: "#5A7099" }}>{dateStr}</p>
+          <p className="text-xs capitalize" style={{ color: "var(--muted-foreground)" }}>{dateStr}</p>
         </div>
       </div>
 
-      <div className="flex items-center gap-3">
-        <div className="relative">
-          <input
-            type="text"
-            placeholder="Buscar visitante, cédula..."
-            className="pl-9 pr-4 py-2 rounded-xl text-sm border outline-none focus:ring-2 transition-all"
-            style={{
-              borderColor: "#D1DDED",
-              background: "#F0F4F9",
-              color: "#0D1B3E",
-              width: 240,
-            }}
-          />
-          <span className="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2" style={{ fontSize: 18, color: "#5A7099" }}>
-            search
+      <div className="ml-4 flex min-w-0 shrink items-center gap-3">
+        <ThemeToggle {...theme} />
+        <span aria-hidden="true" className="relative hidden size-6 shrink-0 place-items-center text-muted-foreground sm:grid">
+          <span className="material-symbols-outlined text-[20px]">notifications</span>
+          <span className="absolute right-0 top-0 size-2.5 rounded-full border-2 border-card bg-brand-action" />
+        </span>
+        <div className="flex min-w-0 items-center gap-2 border-l border-border pl-3">
+          <span aria-hidden="true" className="grid size-[34px] shrink-0 place-items-center rounded-full bg-brand-action text-sm font-bold text-white">
+            {initials}
           </span>
-        </div>
-
-        <button className="relative p-2 rounded-xl hover:bg-[#E8EFF8] transition-colors">
-          <span className="material-symbols-outlined" style={{ fontSize: 22, color: "#5A7099" }}>notifications</span>
-          <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#00A651]" />
-        </button>
-
-        <div className="flex items-center gap-2 pl-3 border-l" style={{ borderColor: "#D1DDED" }}>
-          <div
-            className="flex items-center justify-center rounded-full text-white text-sm font-bold"
-            style={{ width: 34, height: 34, background: "#00A651" }}
-          >
-            {user.name.substring(0, 2).toUpperCase()}
+          <div className="min-w-0">
+            <p className="truncate text-sm font-bold leading-tight text-foreground" title={user.name}>{user.name}</p>
+            <p className="truncate text-xs leading-tight text-brand-secondary" title={accountContext}>{accountContext}</p>
           </div>
-          <div>
-            <p className="text-sm font-semibold leading-tight capitalize" style={{ color: "#0D1B3E" }}>{user.name}</p>
-            <p className="text-xs" style={{ color: "#00A651" }}>{user.role} - {user.branch}</p>
-          </div>
-          <button onClick={onLogout} className="ml-2 text-xs text-[#5A7099] underline">Salir</button>
         </div>
+        <button type="button" aria-haspopup="dialog" onClick={() => setConfirmLogout(true)} className="shrink-0 text-xs font-semibold text-muted-foreground underline hover:text-brand-text">Salir</button>
       </div>
+      {confirmLogout && <RecordDialog title="Cerrar sesión" onClose={() => setConfirmLogout(false)}>
+        <p className="text-sm">¿Estás seguro de que quieres cerrar sesión?</p>
+        <div className="flex flex-wrap justify-end gap-2">
+          <button type="button" className="rounded-lg border border-border px-4 py-2 text-sm font-semibold text-brand-text"
+            onClick={() => setConfirmLogout(false)}>Cancelar</button>
+          <button type="button" className="rounded-lg bg-brand-strong px-4 py-2 text-sm font-semibold text-white"
+            onClick={onLogout}>Cerrar sesión</button>
+        </div>
+      </RecordDialog>}
     </header>
   );
 }

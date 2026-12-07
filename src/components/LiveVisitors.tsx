@@ -1,0 +1,272 @@
+import { useState, type FormEvent } from "react";
+import { api } from "../api";
+import RecordDialog from "./RecordDialog";
+import { button, control, displayName, Field, formatDate, pageQuery, Pager, primary,
+  RemoteState, statuses, useMutation, useResource, type CatalogItem, type Page, type ScreenProps, type Visit, type Visitor } from "./liveRecords";
+
+export default function LiveVisitors({ token, permissions, onUnauthorized }: ScreenProps) {
+  const canRead = permissions.includes("VIEW_VISITORS");
+  const canCreate = permissions.includes("CREATE_VISITOR");
+  const canUpdate = permissions.includes("UPDATE_VISITOR");
+  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState("");
+  const [draft, setDraft] = useState("");
+  const [active, setActive] = useState("");
+  const [type, setType] = useState("");
+  const [selected, setSelected] = useState<Visitor | null>(null);
+  const [form, setForm] = useState<"create" | "edit" | null>(null);
+  const [history, setHistory] = useState(false);
+  const [notice, setNotice] = useState("");
+  const canSeeHistory = permissions.includes("VIEW_VISITS");
+  const types = useResource<CatalogItem[]>(canRead ? "/visitor-types" : null, token, onUnauthorized);
+  const provider = types.data?.find((item) => item.code === "PROVEEDOR");
+  const list = useResource<Page<Visitor>>(canRead ? "/visitors?" + pageQuery(page, { search, is_active: active, visitor_type_id: type }) : null, token, onUnauthorized);
+  const total = useResource<Page<Visitor>>(canRead ? "/visitors?page_size=1" : null, token, onUnauthorized);
+  const activeTotal = useResource<Page<Visitor>>(canRead ? "/visitors?page_size=1&is_active=true" : null, token, onUnauthorized);
+  const inactiveTotal = useResource<Page<Visitor>>(canRead ? "/visitors?page_size=1&is_active=false" : null, token, onUnauthorized);
+  const providers = useResource<Page<Visitor>>(canRead && provider ? "/visitors?page_size=1&visitor_type_id=" + provider.id : null, token, onUnauthorized);
+  const profileVisits = useResource<Page<Visit>>(canSeeHistory && selected ? "/visits?page=1&page_size=1&visitor_id=" + selected.id : null, token, onUnauthorized);
+  const metrics = [
+    ["Total visitantes", total, "groups", "bg-success-soft text-brand-text"],
+    ["Activos", activeTotal, "check_circle", "bg-success-soft text-brand-text"],
+    ["Inactivos", inactiveTotal, "block", "bg-danger-soft text-danger-text"],
+    ["Proveedores", providers, "apartment", "bg-amber-pale text-amber-text"],
+  ] as const;
+
+  function refreshVisitors() {
+    list.reload();
+    total.reload();
+    activeTotal.reload();
+    inactiveTotal.reload();
+    providers.reload();
+  }
+  const mutation = useMutation(onUnauthorized);
+
+  function select(visitor: Visitor | null) {
+    setSelected(visitor);
+    setForm(null);
+    setHistory(false);
+    setNotice("");
+    mutation.clear();
+  }
+
+  function toggleActive() {
+    if (!selected || !canUpdate) return;
+    const next = !selected.is_active;
+    void mutation.run(() => api<Visitor>(`/visitors/${selected.id}/${next ? "activate" : "deactivate"}`, { method: "POST" }, token), (saved) => {
+      setSelected(saved);
+      refreshVisitors();
+      setNotice(next ? "Visitante activado." : "Visitante desactivado.");
+    });
+  }
+
+  return <div className="space-y-4 text-foreground">
+    {notice && <p role="status" className="text-sm text-brand-text">{notice}</p>}
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      {canRead && <div role="group" aria-label="Tipo de visitante" className="flex flex-wrap gap-2">
+        {[{ id: 0, name: "Todos" }, ...(types.data ?? [])].map((item) => {
+          const value = item.id ? String(item.id) : "";
+          return <button type="button" key={item.id} aria-pressed={type === value}
+            className={"rounded-xl border px-3 py-1.5 text-xs font-semibold " + (type === value
+              ? "border-ring bg-brand-action text-white" : "border-border bg-card text-muted-foreground hover:bg-secondary")}
+            onClick={() => { setType(value); setPage(1); }}>{item.name}</button>;
+        })}
+      </div>}
+      <div className="ml-auto flex flex-wrap items-center gap-2">
+        {canRead && <>
+          <select className="rounded-xl border border-border bg-card px-3 py-2 text-sm" aria-label="Estado del visitante"
+            value={active} onChange={(event) => { setActive(event.target.value); setPage(1); }}>
+            <option value="">Todos los estados</option><option value="true">Activos</option><option value="false">Inactivos</option>
+          </select>
+          <form role="search" className="flex items-center rounded-xl border border-border bg-card"
+            onSubmit={(event) => { event.preventDefault(); setPage(1); setSearch(draft.trim()); }}>
+            <button className="grid size-9 place-items-center text-muted-foreground" aria-label="Buscar visitante">
+              <span aria-hidden="true" className="material-symbols-outlined text-[18px]">search</span>
+            </button>
+            <input type="search" className="w-40 bg-transparent py-2 pr-3 text-sm" aria-label="Buscar visitante" placeholder="Buscar visitante…"
+              maxLength={100} value={draft} onChange={(event) => {
+                setDraft(event.target.value);
+                if (!event.target.value.trim()) { setPage(1); setSearch(""); }
+              }} />
+          </form>
+        </>}
+        {canCreate && <button type="button" className="rounded-xl bg-brand-action px-4 py-2 text-sm font-bold text-white"
+          aria-haspopup="dialog" disabled={mutation.pending} onClick={() => { select(null); setForm("create"); }}>+ Nuevo visitante</button>}
+      </div>
+    </div>
+    <RemoteState {...types} />
+    {canRead && <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+      {metrics.map(([label, resource, icon, style]) => <article key={label}
+        className="flex flex-wrap items-center gap-3 rounded-2xl border border-border bg-card p-4">
+        <span aria-hidden="true" className={"material-symbols-outlined grid size-10 place-items-center rounded-xl " + style}>{icon}</span>
+        <div><p className="text-xl font-extrabold">{resource.data?.total ?? "—"}</p>
+          <p className="text-xs text-muted-foreground">{label}</p></div>
+        {resource.error && <RemoteState {...resource} />}
+      </article>)}
+    </div>}
+    {form && <VisitorForm key={form === "create" ? "new" : selected?.id} visitor={form === "edit" ? selected : null}
+      token={token} onUnauthorized={onUnauthorized} onClose={() => setForm(null)} onSaved={(visitor) => {
+        const created = form === "create";
+        setForm(null);
+        setSelected(canRead ? visitor : null);
+        if (created) setPage(1);
+        refreshVisitors();
+        setNotice(created ? `Visitante registrado. ID: ${visitor.id}.` : "Visitante actualizado.");
+      }} />}
+    {canRead && <section className="space-y-4" aria-label="Visitantes">
+      <RemoteState {...list} />
+      {list.data && <>
+        {list.data.items.length > 0 ? <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
+          {list.data.items.map((visitor) => <article key={visitor.id} className="rounded-2xl border border-border bg-card p-4">
+            <header className="flex items-start gap-3">
+              <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-brand-action text-sm font-bold text-white">
+                {visitor.first_name.charAt(0)}{visitor.last_name.charAt(0)}
+              </span>
+              <div className="min-w-0 flex-1">
+                <h3><button type="button" className="break-words text-left font-bold hover:text-brand-text" aria-haspopup="dialog" onClick={() => select(visitor)}>{displayName(visitor)}</button></h3>
+                {visitor.company && <p className="break-words text-sm text-muted-foreground">{visitor.company}</p>}
+              </div>
+              {visitor.visitor_type && <span className="rounded-full bg-success-soft px-2.5 py-1 text-xs font-semibold text-brand-text">
+                {visitor.visitor_type.name}
+              </span>}
+            </header>
+            <dl className="mt-4 grid gap-1.5 text-sm text-muted-foreground">
+              {([["Identificación", visitor.identification, "badge"], ["Teléfono", visitor.phone, "call"], ["Correo", visitor.email, "mail"]] as const)
+                .filter(([label, value]) => value && (!visitor.contact_masked || label === "Identificación"))
+                .map(([label, value, icon]) => <div key={label} className="flex items-center gap-2">
+                  <dt><span className="sr-only">{label}</span><span aria-hidden="true" className="material-symbols-outlined text-[16px]">{icon}</span></dt>
+                  <dd className="break-all">{value}</dd>
+                </div>)}
+            </dl>
+            <footer className="mt-4 flex items-center justify-between gap-2 border-t border-line pt-3">
+              <span className={visitor.is_active ? "rounded-full bg-success-soft px-2.5 py-1 text-xs text-brand-text" : "rounded-full bg-danger-soft px-2.5 py-1 text-xs text-danger-text"}>
+                {visitor.is_active ? "Activo" : "Inactivo"}
+              </span>
+              <button className={button} type="button" disabled={mutation.pending}
+                aria-label={"Ver detalle de " + displayName(visitor)} onClick={() => select(visitor)}>Ver detalle</button>
+            </footer>
+          </article>)}
+        </div> : <p className="rounded-2xl border border-border bg-card p-5 text-sm text-muted-foreground">No hay visitantes para mostrar.</p>}
+        <Pager page={page} total={list.data.total} onPage={setPage} />
+      </>}
+    </section>}
+    {selected && !form && <RecordDialog title="Perfil de Visitante" onClose={() => { if (!mutation.pending) select(null); }}>
+      <header className="flex items-center gap-4">
+        <span aria-hidden="true" className="grid size-16 shrink-0 place-items-center rounded-full bg-brand-action text-xl font-bold text-white">
+          {selected.first_name.charAt(0)}{selected.last_name.charAt(0)}
+        </span>
+        <div className="min-w-0">
+          <h3 className="break-words text-lg font-bold">{displayName(selected)}</h3>
+          {!selected.contact_masked && selected.email && <p className="break-all text-sm text-muted-foreground">{selected.email}</p>}
+          {selected.visitor_type && <span className="inline-block rounded-full bg-success-soft px-2.5 py-1 text-xs font-semibold text-brand-text">{selected.visitor_type.name}</span>}
+        </div>
+      </header>
+      <dl className="grid grid-cols-2 gap-3 text-sm">
+        {[
+          ["Identificación", selected.identification], ["Teléfono", selected.contact_masked ? null : selected.phone],
+          ["Empresa", selected.company], ["Estado", selected.is_active ? "Activo" : "Inactivo"],
+          ...(canSeeHistory ? [
+            ["Total de visitas en la sucursal", profileVisits.data?.total],
+            ["Última visita en la sucursal", profileVisits.data ? formatDate(profileVisits.data.items[0]?.entry_at ?? null) : null],
+          ] : []),
+        ].map(([label, value]) => <div key={label} className="rounded-xl bg-surface-soft p-3">
+          <dt className="text-xs text-muted-foreground">{label}</dt><dd className="break-words font-semibold">{value ?? "—"}</dd>
+        </div>)}
+      </dl>
+      {canSeeHistory && <RemoteState {...profileVisits} />}
+      {selected.contact_masked && <p className="text-sm text-muted-foreground">Datos de contacto protegidos.</p>}
+      {mutation.error && <p role="alert" className="text-sm text-danger-text">{mutation.error}</p>}
+      <div className="flex flex-wrap gap-2">
+        {canUpdate && <>
+          <button type="button" className={primary} disabled={mutation.pending} onClick={() => setForm("edit")}>Editar visitante</button>
+          <button type="button" className={button} disabled={mutation.pending} onClick={toggleActive}>
+            {selected.is_active ? "Desactivar visitante" : "Activar visitante"}
+          </button>
+        </>}
+        {canSeeHistory && <button type="button" className={button} aria-expanded={history} onClick={() => setHistory(!history)}>
+          {history ? "Ocultar historial" : "Ver historial"}
+        </button>}
+      </div>
+      {history && <VisitorHistory key={selected.id} visitorId={selected.id} token={token} onUnauthorized={onUnauthorized} />}
+    </RecordDialog>}
+  </div>;
+}
+
+function VisitorForm({ visitor, token, onUnauthorized, onSaved, onClose }: Omit<ScreenProps, "permissions"> & { visitor: Visitor | null; onSaved: (visitor: Visitor) => void; onClose: () => void }) {
+  const types = useResource<CatalogItem[]>("/visitor-types", token, onUnauthorized);
+  const mutation = useMutation(onUnauthorized);
+  const contactEditable = !visitor || !visitor.contact_masked;
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const text = (name: string) => String(fields.get(name) ?? "").trim();
+    const firstName = text("first_name");
+    const lastName = text("last_name");
+    if (!firstName || !lastName) return;
+    const body: Record<string, string | number | null> = {};
+    if (firstName !== visitor?.first_name) body.first_name = firstName;
+    if (lastName !== visitor?.last_name) body.last_name = lastName;
+    const id = text("identification");
+    if (id || fields.has("clear_identification")) body.identification = id || null;
+    const company = text("company");
+    if (company !== (visitor?.company ?? "")) body.company = company;
+    if (contactEditable) {
+      const phone = text("phone");
+      const email = text("email");
+      if (phone !== (visitor?.phone ?? "")) body.phone = phone;
+      if (email !== (visitor?.email ?? "")) body.email = email || null;
+    }
+    if (fields.has("visitor_type_id")) {
+      const typeId = Number(fields.get("visitor_type_id")) || null;
+      if (typeId !== (visitor?.visitor_type?.id ?? null)) body.visitor_type_id = typeId;
+    }
+    if (visitor && Object.keys(body).length === 0) { onSaved(visitor); return; }
+    void mutation.run(() => api<Visitor>(visitor ? `/visitors/${visitor.id}` : "/visitors", {
+      method: visitor ? "PATCH" : "POST", body: JSON.stringify(body),
+    }, token), onSaved);
+  }
+
+  return <RecordDialog title={visitor ? "Editar visitante" : "Registrar Nuevo Visitante"} onClose={() => { if (!mutation.pending) onClose(); }}>
+  <form className="space-y-4" onSubmit={submit}>
+    <div className="grid gap-3 sm:grid-cols-2">
+      <Field label="Nombre"><input className={control} name="first_name" defaultValue={visitor?.first_name} required maxLength={100} pattern=".*\S.*" /></Field>
+      <Field label="Apellido"><input className={control} name="last_name" defaultValue={visitor?.last_name} required maxLength={100} pattern=".*\S.*" /></Field>
+      <Field label={visitor ? "Nueva identificación" : "Identificación"}><input className={control} name="identification" maxLength={50} /></Field>
+      <Field label="Empresa"><input className={control} name="company" defaultValue={visitor?.company ?? ""} maxLength={200} /></Field>
+      {contactEditable && <>
+        <Field label="Teléfono"><input className={control} type="tel" name="phone" defaultValue={visitor?.phone ?? ""} maxLength={30} /></Field>
+        <Field label="Correo"><input className={control} type="email" name="email" defaultValue={visitor?.email ?? ""} maxLength={254} /></Field>
+      </>}
+      {types.data && <Field label="Tipo de visitante"><select className={control} name="visitor_type_id" defaultValue={visitor?.visitor_type?.id ?? ""}>
+        <option value="">Sin tipo</option>
+        {visitor?.visitor_type && !types.data.some((type) => type.id === visitor.visitor_type?.id) &&
+          <option value={visitor.visitor_type.id}>{visitor.visitor_type.name}</option>}
+        {types.data.map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}
+      </select></Field>}
+    </div>
+    {visitor?.identification && <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="clear_identification" /> Quitar identificación actual</label>}
+    <RemoteState {...types} />
+    {mutation.error && <p role="alert" className="text-sm text-danger-text">{mutation.error}</p>}
+    <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
+      <button className={primary} disabled={mutation.pending}>{mutation.pending ? "Guardando…" : "Guardar visitante"}</button>
+      <button className={button} type="button" disabled={mutation.pending} onClick={onClose}>Cancelar</button>
+    </div>
+  </form>
+  </RecordDialog>;
+}
+
+function VisitorHistory({ visitorId, token, onUnauthorized }: { visitorId: number; token: string; onUnauthorized: () => void }) {
+  const [page, setPage] = useState(1);
+  const history = useResource<Page<Visit>>("/visits?" + pageQuery(page, { visitor_id: String(visitorId) }), token, onUnauthorized);
+  return <div className="space-y-2 border-t border-border pt-3 text-sm">
+    <h3 className="font-semibold">Historial en la sucursal</h3>
+    <RemoteState {...history} />
+    {history.data && <>
+      {history.data.items.length ? <ul className="space-y-1">{history.data.items.map((visit) =>
+        <li key={visit.id}>{formatDate(visit.entry_at)} · {visit.reason.name} · {statuses[visit.status] ?? visit.status}</li>
+      )}</ul> : <p className="text-muted-foreground">No hay visitas de esta persona en la sucursal.</p>}
+      <Pager page={page} total={history.data.total} onPage={setPage} />
+    </>}
+  </div>;
+}

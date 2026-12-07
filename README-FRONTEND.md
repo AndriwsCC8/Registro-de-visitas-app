@@ -1,5 +1,14 @@
 # Descripción completa del frontend
 
+## Integración inicial con .NET
+
+El frontend conectado inicia sesión en la API .NET, resuelve los permisos efectivos y muestra el resumen y el listado paginado de visitas. También permite registrar entradas, salidas y cancelaciones, y consultar, registrar, editar, activar y desactivar visitantes. El historial del visitante muestra las visitas de la sucursal autorizada. El módulo de administración permite gestionar usuarios, consultar roles activos y el historial, asignar y trasladar usuarios con los permisos efectivos de la cuenta. La reportería consulta el detalle paginado y los totales agrupados de visitas con filtros compartidos. La selección y agrupación por sucursal requieren alcance global. Las pantallas que aún aparecen descritas como simuladas corresponden al prototipo original.
+
+En desarrollo, Vite usa `http://localhost:8443` y la API por defecto es `http://localhost:5045/api`. Para otro destino, configurar `VITE_API_BASE_URL` en el entorno local. La compilación de producción usa `/api` en el mismo origen si no se especifica una URL. Usa una cuenta provisionada en el backend de pruebas.
+
+Verificación local con `node ./node_modules/typescript/bin/tsc --noEmit` y `npm run build`.
+
+
 Este proyecto es una aplicación web de gestión de visitas para SeNaSa, construida con React + Vite + TypeScript y estilos con Tailwind CSS v4. La aplicación funciona como una SPA (Single Page Application) donde la navegación principal ocurre dentro de una sola vista y se cambia según el módulo activo.
 
 ## 1. Tecnologías utilizadas

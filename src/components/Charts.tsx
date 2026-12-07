@@ -12,16 +12,16 @@ export function BarChart({ data, color = "#00A651", height = 180 }: { data: BarD
     <svg width="100%" viewBox={`0 0 480 ${height}`} preserveAspectRatio="none" style={{ overflow: "visible" }}>
       {/* Grid lines */}
       {[0, 0.25, 0.5, 0.75, 1].map((r) => (
-        <line key={r} x1={0} x2={480} y1={height * (1 - r)} y2={height * (1 - r)} stroke="#E8EFF8" strokeWidth={1} />
+        <line key={r} x1={0} x2={480} y1={height * (1 - r)} y2={height * (1 - r)} stroke="var(--line)" strokeWidth={1} />
       ))}
       {data.map((d, i) => {
         const x = i * (480 / data.length) + 3;
-        const barH = Math.max((d.value / max) * (height - 20), 4);
+        const barH = d.value > 0 ? Math.max((d.value / max) * (height - 20), 4) : 0;
         const y = height - barH;
         return (
           <g key={i}>
             <rect x={x} y={y} width={barW} height={barH} fill={color} rx={4} opacity={0.9} />
-            <text x={x + barW / 2} y={height + 14} textAnchor="middle" fontSize={11} fill="#5A7099">{d.label}</text>
+            <text x={x + barW / 2} y={height + 14} textAnchor="middle" fontSize={11} fill="var(--muted-foreground)">{d.label}</text>
           </g>
         );
       })}
@@ -41,10 +41,10 @@ export function HBarChart({ data, color = "#00A651", height = 200 }: { data: Bar
         const y = i * rowH + rowH / 2;
         return (
           <g key={i}>
-            <text x={0} y={y + 4} fontSize={11} fill="#5A7099">{d.label}</text>
-            <rect x={labelW} y={y - 6} width={barMax} height={12} fill="#E8EFF8" rx={4} />
+            <text x={0} y={y + 4} fontSize={11} fill="var(--muted-foreground)">{d.label}</text>
+            <rect x={labelW} y={y - 6} width={barMax} height={12} fill="var(--line)" rx={4} />
             <rect x={labelW} y={y - 6} width={barW} height={12} fill={color} rx={4} />
-            <text x={labelW + barW + 5} y={y + 4} fontSize={11} fill="#0D1B3E">{d.value}</text>
+            <text x={labelW + barW + 5} y={y + 4} fontSize={11} fill="var(--foreground)">{d.value}</text>
           </g>
         );
       })}
@@ -72,15 +72,15 @@ export function LineChart({ data, color = "#00A651", height = 180, fill = false 
         </linearGradient>
       </defs>
       {[0, 0.25, 0.5, 0.75, 1].map((r) => (
-        <line key={r} x1={pad} x2={w - pad} y1={pad + (1 - r) * (height - pad * 2 - 20)} y2={pad + (1 - r) * (height - pad * 2 - 20)} stroke="#E8EFF8" strokeWidth={1} />
+        <line key={r} x1={pad} x2={w - pad} y1={pad + (1 - r) * (height - pad * 2 - 20)} y2={pad + (1 - r) * (height - pad * 2 - 20)} stroke="var(--line)" strokeWidth={1} />
       ))}
       {fill && <path d={areaD} fill={`url(#grad-${color.replace("#", "")})`} />}
       <path d={pathD} stroke={color} strokeWidth={2.5} fill="none" strokeLinejoin="round" strokeLinecap="round" />
       {points.map((p, i) => (
-        <circle key={i} cx={p.x} cy={p.y} r={3.5} fill={color} stroke="white" strokeWidth={1.5} />
+        <circle key={i} cx={p.x} cy={p.y} r={3.5} fill={color} stroke="var(--card)" strokeWidth={1.5} />
       ))}
       {points.map((p, i) => (
-        <text key={i} x={p.x} y={height - 4} textAnchor="middle" fontSize={11} fill="#5A7099">{p.label}</text>
+        <text key={i} x={p.x} y={height - 4} textAnchor="middle" fontSize={11} fill="var(--muted-foreground)">{p.label}</text>
       ))}
     </svg>
   );
@@ -110,7 +110,7 @@ export function DonutChart({ data, size = 140 }: { data: { name: string; value: 
   });
   return (
     <svg width={size} height={size}>
-      {slices.map((s, i) => <path key={i} d={s.d} fill={s.color} stroke="white" strokeWidth={2} />)}
+      {slices.map((s, i) => <path key={i} d={s.d} fill={s.color} stroke="var(--card)" strokeWidth={2} />)}
     </svg>
   );
 }
