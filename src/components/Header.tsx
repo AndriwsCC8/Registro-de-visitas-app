@@ -8,6 +8,7 @@ const viewTitles: Record<View, string> = {
   visits: "Registro de Visitas",
   visitors: "Gestión de Visitantes",
   reports: "Reportería",
+  audit: "Auditoría",
   users: "Usuarios y Permisos",
   config: "Configuración",
   notifications: "Notificaciones",

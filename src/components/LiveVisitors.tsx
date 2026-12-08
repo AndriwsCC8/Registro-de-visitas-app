@@ -1,3 +1,4 @@
+import NewVisitorFields, { newVisitorPayload } from "./NewVisitorFields";
 import { useState, type FormEvent } from "react";
 import { api } from "../api";
 import RecordDialog from "./RecordDialog";
@@ -98,7 +99,9 @@ export default function LiveVisitors({ token, permissions, onUnauthorized }: Scr
     {canRead && <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
       {metrics.map(([label, resource, icon, style]) => <article key={label}
         className="flex flex-wrap items-center gap-3 rounded-2xl border border-border bg-card p-4">
-        <span aria-hidden="true" className={"material-symbols-outlined grid size-10 place-items-center rounded-xl " + style}>{icon}</span>
+        <span aria-hidden="true" className={"grid size-10 shrink-0 place-items-center rounded-xl " + style}>
+          <span className="material-symbols-outlined text-[20px]">{icon}</span>
+        </span>
         <div><p className="text-xl font-extrabold">{resource.data?.total ?? "—"}</p>
           <p className="text-xs text-muted-foreground">{label}</p></div>
         {resource.error && <RemoteState {...resource} />}
@@ -200,6 +203,12 @@ function VisitorForm({ visitor, token, onUnauthorized, onSaved, onClose }: Omit<
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
+    if (!visitor) {
+      void mutation.run(() => api<Visitor>("/visitors", {
+        method: "POST", body: JSON.stringify(newVisitorPayload(fields)),
+      }, token), onSaved);
+      return;
+    }
     const text = (name: string) => String(fields.get(name) ?? "").trim();
     const firstName = text("first_name");
     const lastName = text("last_name");
@@ -229,7 +238,8 @@ function VisitorForm({ visitor, token, onUnauthorized, onSaved, onClose }: Omit<
 
   return <RecordDialog title={visitor ? "Editar visitante" : "Registrar Nuevo Visitante"} onClose={() => { if (!mutation.pending) onClose(); }}>
   <form className="space-y-4" onSubmit={submit}>
-    <div className="grid gap-3 sm:grid-cols-2">
+    <div className="grid gap-4 sm:grid-cols-2">
+      {!visitor ? <NewVisitorFields types={types.data} /> : <>
       <Field label="Nombre"><input className={control} name="first_name" defaultValue={visitor?.first_name} required maxLength={100} pattern=".*\S.*" /></Field>
       <Field label="Apellido"><input className={control} name="last_name" defaultValue={visitor?.last_name} required maxLength={100} pattern=".*\S.*" /></Field>
       <Field label={visitor ? "Nueva identificación" : "Identificación"}><input className={control} name="identification" maxLength={50} /></Field>
@@ -244,12 +254,13 @@ function VisitorForm({ visitor, token, onUnauthorized, onSaved, onClose }: Omit<
           <option value={visitor.visitor_type.id}>{visitor.visitor_type.name}</option>}
         {types.data.map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}
       </select></Field>}
+      </>}
     </div>
     {visitor?.identification && <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="clear_identification" /> Quitar identificación actual</label>}
     <RemoteState {...types} />
     {mutation.error && <p role="alert" className="text-sm text-danger-text">{mutation.error}</p>}
     <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
-      <button className={primary} disabled={mutation.pending}>{mutation.pending ? "Guardando…" : "Guardar visitante"}</button>
+      <button className={primary} disabled={mutation.pending || (!visitor && !types.data?.length)}>{mutation.pending ? "Guardando…" : "Guardar visitante"}</button>
       <button className={button} type="button" disabled={mutation.pending} onClick={onClose}>Cancelar</button>
     </div>
   </form>

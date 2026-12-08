@@ -25,6 +25,18 @@ export interface Visit {
   destination: string | null;
   visited_person: string | null;
   notes: string | null;
+  registration_details?: {
+    badge_number: string | null;
+    management: string | null;
+    department: string;
+    floor: string;
+    estimated_minutes: number | null;
+    expected_end_date: string | null;
+    reason_detail: string | null;
+    visitor_type: string | null;
+    visitor_type_code?: string | null;
+    equipment: { type: string; brand: string | null; model: string | null; serial: string | null; description: string | null }[];
+  } | null;
   status: string;
 }
 
@@ -115,11 +127,20 @@ export function RemoteState({ loading, error, reload }: { loading: boolean; erro
 }
 
 export function Pager({ page, total, onPage }: { page: number; total: number; onPage: (page: number) => void }) {
+  const pageCount = Math.ceil(total / pageSize);
+  const nearby = Array.from({ length: 5 }, (_, index) => page - 2 + index)
+    .filter((number) => number > 1 && number < pageCount);
+  const pages = [1, ...nearby, pageCount];
+
   return <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
     <span>Total: {new Intl.NumberFormat("es-DO").format(total)}</span>
-    <div className="flex gap-2">
-      <button type="button" className={button} disabled={page <= 1} onClick={() => onPage(page - 1)}>Anterior</button>
-      <button type="button" className={button} disabled={page * pageSize >= total} onClick={() => onPage(page + 1)}>Siguiente</button>
-    </div>
+    {pageCount > 1 && <nav aria-label="Páginas de resultados" className="flex flex-wrap items-center gap-1.5">
+      {pages.map((number, index) => <span key={number} className="flex items-center gap-1.5">
+        {index > 0 && number - pages[index - 1] > 1 && <span aria-hidden="true">…</span>}
+        <button type="button" className={(number === page ? primary : button) + " min-w-9 px-2"}
+          aria-current={number === page ? "page" : undefined} aria-label={"Página " + number}
+          onClick={() => onPage(number)}>{number}</button>
+      </span>)}
+    </nav>}
   </div>;
 }

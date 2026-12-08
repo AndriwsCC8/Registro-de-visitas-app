@@ -1,8 +1,9 @@
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import { api } from "../api";
 import RecordDialog from "./RecordDialog";
+import CreateVisit from "./CreateVisit";
 import { button, control, displayName, Field, formatDate, pageQuery, Pager, primary,
-  RemoteState, statuses, useMutation, useResource, type CatalogItem, type Page, type ScreenProps, type Visit, type Visitor } from "./liveRecords";
+  RemoteState, statuses, useMutation, useResource, type Page, type ScreenProps, type Visit } from "./liveRecords";
 
 const statusColors: Record<string, string> = {
   ACTIVE: "bg-success-soft text-brand-text",
@@ -79,7 +80,7 @@ export default function LiveVisits({ token, permissions, onUnauthorized }: Scree
       <div className="overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead className="bg-surface-soft text-muted-foreground"><tr>
-            {["ID", "Visitante", "Identificación", "Anfitrión", "Destino", "Motivo", "Entrada", "Salida", "Estado", "Acción"].map((label) =>
+            {["ID", "Visitante", "Identificación", "Anfitrión", "Destino", "Motivo", "Entrada", "Salida", "Gafete", "Estado", "Acción"].map((label) =>
               <th key={label} scope="col" className="whitespace-nowrap px-4 py-3 text-xs font-semibold">{label}</th>)}
           </tr></thead>
           <tbody>
@@ -97,14 +98,14 @@ export default function LiveVisits({ token, permissions, onUnauthorized }: Scree
               <td className="px-4 py-3 text-muted-foreground">{visit.reason.name}</td>
               <td className="whitespace-nowrap px-4 py-3 text-xs">{formatDate(visit.entry_at)}</td>
               <td className="whitespace-nowrap px-4 py-3 text-xs text-muted-foreground">{formatDate(visit.exit_at)}</td>
-              <td className="px-4 py-3"><span className={"whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold " +
+              <td className="px-4 py-3 text-xs text-brand-text">{visit.registration_details?.badge_number ?? "—"}</td><td className="px-4 py-3"><span className={"whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold " +
                 (statusColors[visit.status] ?? "bg-neutral-soft text-muted-foreground")}>{statuses[visit.status] ?? visit.status}</span></td>
               <td className="px-4 py-3">{canUpdate && visit.status === "ACTIVE" ?
                 <button type="button" className="whitespace-nowrap rounded-lg bg-success-soft px-2.5 py-1.5 text-xs font-semibold text-brand-text"
                   aria-haspopup="dialog" disabled={mutation.pending} onClick={() => select(visit)}>Registrar salida</button> : "—"}</td>
             </tr>)}
-            {(list.loading || list.error) && <tr><td colSpan={10} className="p-5"><RemoteState {...list} /></td></tr>}
-            {list.data?.items.length === 0 && <tr><td colSpan={10} className="p-5 text-sm text-muted-foreground">
+            {(list.loading || list.error) && <tr><td colSpan={11} className="p-5"><RemoteState {...list} /></td></tr>}
+            {list.data?.items.length === 0 && <tr><td colSpan={11} className="p-5 text-sm text-muted-foreground">
               {search || status ? "No hay visitas que coincidan con los filtros." : "Aún no hay visitas registradas."}
             </td></tr>}
           </tbody>
@@ -118,8 +119,18 @@ export default function LiveVisits({ token, permissions, onUnauthorized }: Scree
           ["Estado", statuses[selected.status] ?? selected.status], ["Motivo", selected.reason.name],
           ["Entrada", formatDate(selected.entry_at)], ["Salida", formatDate(selected.exit_at)],
           ["Destino", selected.destination], ["Persona visitada", selected.visited_person], ["Notas", selected.notes],
+          ["Gafete", selected.registration_details?.badge_number], ["Tipo de visitante", selected.registration_details?.visitor_type],
+          ["Gerencia", selected.registration_details?.management], ["Departamento", selected.registration_details?.department],
+          ["Piso", selected.registration_details?.floor], ["Fecha fin prevista", selected.registration_details?.expected_end_date],
+          ["Tiempo estimado", selected.registration_details?.estimated_minutes ? selected.registration_details.estimated_minutes + " min" : null],
+          ["Detalle del motivo", selected.registration_details?.reason_detail],
         ].map(([label, value]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd>{value ?? "—"}</dd></div>)}
       </dl>
+      {!!selected.registration_details?.equipment.length && <section className="space-y-2">
+        <h3 className="text-sm font-bold">Equipos registrados</h3>
+        <ul className="space-y-1 text-sm">{selected.registration_details.equipment.map((item) =>
+          <li key={item.type}>{[item.type, item.brand, item.model, item.serial, item.description].filter(Boolean).join(" · ")}</li>)}</ul>
+      </section>}
       {mutation.error && <p role="alert" className="text-sm text-danger-text">{mutation.error}</p>}
       {canUpdate && selected.status === "ACTIVE" && <div className="space-y-3">
         <div className="flex flex-wrap gap-2">
@@ -137,58 +148,4 @@ export default function LiveVisits({ token, permissions, onUnauthorized }: Scree
       </div>}
     </RecordDialog>}
   </div>;
-}
-
-function CreateVisit({ token, permissions, onUnauthorized, onSaved, onClose }: ScreenProps & { onSaved: () => void; onClose: () => void }) {
-  const canSearch = permissions.includes("VIEW_VISITORS");
-  const [search, setSearch] = useState("");
-  const [term, setTerm] = useState("");
-  const [visitorId, setVisitorId] = useState("");
-  const reasons = useResource<CatalogItem[]>("/visit-reasons", token, onUnauthorized);
-  const visitors = useResource<Page<Visitor>>(canSearch ? "/visitors?" + pageQuery(1, { is_active: "true", search: term }) : null, token, onUnauthorized);
-  const mutation = useMutation(onUnauthorized);
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const fields = new FormData(event.currentTarget);
-    const id = canSearch ? Number(visitorId) : Number(fields.get("visitor_id"));
-    const reasonId = Number(fields.get("reason_id"));
-    if (!Number.isSafeInteger(id) || id <= 0 || !reasonId) return;
-    void mutation.run(() => api("/visits", { method: "POST", body: JSON.stringify({
-      visitor_id: id, reason_id: reasonId, destination: String(fields.get("destination") ?? "").trim() || null,
-      visited_person: String(fields.get("visited_person") ?? "").trim() || null, notes: String(fields.get("notes") ?? "").trim() || null,
-    }) }, token), onSaved);
-  }
-
-  return <RecordDialog title="Registrar Nueva Visita" onClose={() => { if (!mutation.pending) onClose(); }}>
-    {canSearch && <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => { event.preventDefault(); setTerm(search.trim()); setVisitorId(""); }}>
-      <Field label="Buscar visitante activo"><input className={control} value={search} maxLength={100} onChange={(event) => setSearch(event.target.value)} /></Field>
-      <button className={button}>Buscar visitante</button>
-    </form>}
-    {canSearch && <RemoteState {...visitors} />}
-    <RemoteState {...reasons} />
-    {reasons.data?.length === 0 && <p role="status" className="text-sm text-muted-foreground">No hay motivos de visita activos.</p>}
-    <form className="space-y-3" onSubmit={submit}>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {canSearch ? <Field label="Visitante"><select className={control} required value={visitorId} onChange={(event) => setVisitorId(event.target.value)}>
-          <option value="">{visitors.data?.items.length === 0 ? "Sin visitantes activos" : "Selecciona un visitante"}</option>
-          {visitors.data?.items.map((visitor) => <option key={visitor.id} value={visitor.id}>{displayName(visitor)} · #{visitor.id}</option>)}
-        </select></Field> : <Field label="ID de visitante"><input className={control} type="number" step={1} min={1} max={Number.MAX_SAFE_INTEGER} name="visitor_id" required /></Field>}
-        <Field label="Motivo"><select className={control} name="reason_id" required defaultValue="">
-          <option value="">Selecciona un motivo</option>
-          {reasons.data?.map((reason) => <option key={reason.id} value={reason.id}>{reason.name}</option>)}
-        </select></Field>
-        <Field label="Destino"><input className={control} name="destination" maxLength={200} /></Field>
-        <Field label="Persona visitada"><input className={control} name="visited_person" maxLength={200} /></Field>
-      </div>
-      <Field label="Notas"><textarea className={control} name="notes" maxLength={1000} /></Field>
-      {mutation.error && <p role="alert" className="text-sm text-danger-text">{mutation.error}</p>}
-      <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
-      <button type="button" className={button} disabled={mutation.pending} onClick={onClose}>Cancelar</button>
-      <button className={primary} disabled={mutation.pending || !reasons.data?.length || (canSearch && !visitorId)}>
-        {mutation.pending ? "Registrando…" : "Registrar entrada"}
-      </button>
-      </div>
-    </form>
-  </RecordDialog>;
 }

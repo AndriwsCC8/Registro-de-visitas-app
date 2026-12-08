@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from "react";
+import { useLayoutEffect, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import { api } from "../api";
 import RecordDialog from "./RecordDialog";
 import { button, control, displayName, Field, formatDate, pageQuery, Pager, panel, primary,
@@ -30,11 +31,47 @@ interface RoleCatalogItem extends CatalogItem {
 }
 
 type BranchAction = "assign" | "transfer";
+type AccountAction = "activate" | "deactivate" | "delete";
+
+const accountActions = {
+  activate: {
+    title: "Activar usuario", verb: "activar", pending: "Activando…",
+    warning: "La cuenta recuperará el acceso según sus permisos.",
+    success: "Usuario activado correctamente", icon: "person_check", tone: "bg-success-soft text-brand-text",
+  },
+  deactivate: {
+    title: "Desactivar usuario", verb: "desactivar", pending: "Desactivando…",
+    warning: "La cuenta perderá el acceso hasta que se reactive.",
+    success: "Usuario desactivado correctamente", icon: "person_off", tone: "bg-amber-soft text-amber-text",
+  },
+  delete: {
+    title: "Eliminar usuario", verb: "eliminar", pending: "Eliminando…",
+    warning: "La cuenta perderá el acceso y desaparecerá del listado. El historial asociado se conservará.",
+    success: "Usuario eliminado correctamente", icon: "person_remove", tone: "bg-danger-soft text-danger-text",
+  },
+} as const;
 const officeTimeZone = "America/Santo_Domingo";
 const localDay = new Intl.DateTimeFormat("sv-SE", { timeZone: officeTimeZone });
 const localClock = new Intl.DateTimeFormat("es-DO", { timeZone: officeTimeZone, hour: "2-digit", minute: "2-digit", hour12: true });
 const shortAccessDate = new Intl.DateTimeFormat("es-DO", { timeZone: officeTimeZone, day: "2-digit", month: "short" });
 const completeAccessDate = new Intl.DateTimeFormat("es-DO", { timeZone: officeTimeZone, day: "2-digit", month: "short", year: "numeric" });
+
+interface AccountManager {
+  currentUserId: number;
+  currentRole: string | null;
+  currentBranchId?: number;
+}
+
+function isAdministrativeRole(code: string) {
+  return code === "ADMIN" || code === "SUPER_ADMIN";
+}
+
+function canManageAccount(user: User, actor: AccountManager) {
+  return actor.currentRole === "SUPER_ADMIN" ||
+    (actor.currentRole === "ADMIN" && user.id !== actor.currentUserId &&
+      actor.currentBranchId !== undefined && user.current_assignment?.branch.id === actor.currentBranchId &&
+      !user.roles.some((role) => isAdministrativeRole(role.code)));
+}
 
 function formatLastAccess(value: string, reference: Date) {
   const access = new Date(value);
@@ -49,8 +86,10 @@ function formatLastAccess(value: string, reference: Date) {
 const assignmentStatus: Record<string, string> = { ACTIVE: "Activa", ENDED: "Finalizada", CANCELLED: "Cancelada" };
 const text = (fields: FormData, name: string) => String(fields.get(name) ?? "").trim();
 
-export default function LiveUsers(props: ScreenProps & { currentUserId: number; currentRole: string | null }) {
-  const { token, permissions, onUnauthorized } = props;
+export default function LiveUsers(props: ScreenProps & AccountManager & {
+  onConfirmationVisibilityChange: (visible: boolean) => void;
+}) {
+  const { token, permissions, onUnauthorized, onConfirmationVisibilityChange } = props;
   const manage = permissions.includes("MANAGE_USERS");
   const assign = permissions.includes("ASSIGN_USER_BRANCH");
   const transfer = permissions.includes("MOVE_USER_BRANCH");
@@ -65,27 +104,49 @@ export default function LiveUsers(props: ScreenProps & { currentUserId: number; 
   const [creating, setCreating] = useState(false);
   const [selected, setSelected] = useState<number | null>(null);
   const [notice, setNotice] = useState("");
-  const [deleting, setDeleting] = useState<User | null>(null);
-  const deletion = useMutation(onUnauthorized);
+  const [accountAction, setAccountAction] = useState<{ kind: AccountAction; user: User } | null>(null);
+  const [confirmation, setConfirmation] = useState<{ kind: AccountAction; name: string } | null>(null);
+  const accountMutation = useMutation(onUnauthorized);
   const roles = useResource<RoleCatalogItem[]>(manage ? "/roles" : null, token, onUnauthorized);
   const branches = useResource<CatalogItem[]>("/branches", token, onUnauthorized);
   const list = useResource<Page<User>>(manage && tab === "users"
     ? "/users?" + pageQuery(page, { search, is_active: status, branch_id: branch, role_code: role }) : null, token, onUnauthorized);
 
-  function closeDelete() {
-    if (!deletion.pending) {
-      setDeleting(null);
-      deletion.clear();
-    }
+  useLayoutEffect(() => {
+    if (!confirmation) return;
+    onConfirmationVisibilityChange(true);
+    const timer = window.setTimeout(() => setConfirmation(null), 3500);
+    return () => {
+      window.clearTimeout(timer);
+      onConfirmationVisibilityChange(false);
+    };
+  }, [confirmation, onConfirmationVisibilityChange]);
+
+  function openAccountAction(kind: AccountAction, user: User) {
+    accountMutation.clear();
+    setConfirmation(null);
+    setAccountAction({ kind, user });
   }
 
-  function deleteUser() {
-    if (!deleting) return;
-    void deletion.run(() => api<void>("/users/" + deleting.id, { method: "DELETE" }, token), () => {
-      setDeleting(null);
-      if (selected === deleting.id) setSelected(null);
-      if (page > 1 && list.data?.items.length === 1) setPage(page - 1);
-      saved("Usuario eliminado.");
+  function closeAccountAction() {
+    if (accountMutation.pending) return;
+    setAccountAction(null);
+    accountMutation.clear();
+  }
+
+  function confirmAccountAction() {
+    if (!accountAction) return;
+    const { kind, user } = accountAction;
+    const url = "/users/" + user.id + (kind === "delete" ? "" : "/" + kind);
+    void accountMutation.run(() => api(url, { method: kind === "delete" ? "DELETE" : "POST" }, token), () => {
+      setAccountAction(null);
+      if (selected === user.id) setSelected(null);
+      const leavesFilter = kind === "delete" || (kind === "activate" && status === "false") ||
+        (kind === "deactivate" && status === "true");
+      if (leavesFilter && page > 1 && list.data?.items.length === 1) setPage(page - 1);
+      setNotice("");
+      list.reload();
+      setConfirmation({ kind, name: displayName(user) });
     });
   }
 
@@ -168,39 +229,69 @@ export default function LiveUsers(props: ScreenProps & { currentUserId: number; 
                   </time> : user.last_access_at === null ? "Sin registro" : <span title="Reinicia la API para cargar el campo Último Acceso.">API sin actualizar</span>}
                 </td>
                 <td className="px-4 py-3"><span className={"rounded-full px-2.5 py-1 text-xs font-semibold " + (user.is_active ? "bg-success-soft text-brand-text" : "bg-neutral-soft text-muted-foreground")}>{user.is_active ? "Activo" : "Inactivo"}</span></td>
-                <td className="px-4 py-3"><div className="flex items-center gap-1"><button type="button" className="grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-secondary"
+                <td className="px-4 py-3">{canManageAccount(user, props) && <div className="flex items-center gap-1"><button type="button" className="grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-secondary"
                   aria-label={"Editar a " + displayName(user)} title="Editar usuario" aria-haspopup="dialog" onClick={() => { setCreating(false); setSelected(user.id); setNotice(""); }}>
                   <span aria-hidden="true" className="material-symbols-outlined text-[18px]">edit</span>
                 </button>
-                {props.currentRole === "SUPER_ADMIN" && user.id !== props.currentUserId && !user.roles.some((item) => item.code === "SUPER_ADMIN") &&
+                {(user.id !== props.currentUserId || !user.is_active) &&
+                  <button type="button" className={"grid size-8 place-items-center rounded-lg " + (user.is_active
+                    ? "text-amber-text hover:bg-amber-soft" : "text-brand-text hover:bg-success-soft")}
+                    title={user.is_active ? "Desactivar usuario" : "Activar usuario"}
+                    aria-label={(user.is_active ? "Desactivar a " : "Activar a ") + displayName(user)}
+                    aria-haspopup="dialog" onClick={() => openAccountAction(user.is_active ? "deactivate" : "activate", user)}>
+                    <span aria-hidden="true" className="material-symbols-outlined text-[18px]">{user.is_active ? "person_off" : "person_check"}</span>
+                  </button>}
+                {user.id !== props.currentUserId && !user.roles.some((item) => item.code === "SUPER_ADMIN") &&
                   <button type="button" className="grid size-8 place-items-center rounded-lg text-danger-text hover:bg-danger-soft"
                     title="Eliminar usuario" aria-label={"Eliminar a " + displayName(user)} aria-haspopup="dialog"
-                    onClick={() => { deletion.clear(); setDeleting(user); }}>
+                    onClick={() => openAccountAction("delete", user)}>
                     <span aria-hidden="true" className="material-symbols-outlined text-[18px]">delete</span>
                   </button>}
-                </div></td>
+                </div>}</td>
               </tr>)}</tbody>
             </table></div> : <p className="p-5 text-sm text-muted-foreground">No hay usuarios que coincidan con los filtros.</p>}
             <div className="border-t border-line p-4"><Pager total={list.data.total} page={page} onPage={setPage} /></div>
           </>}
         </section>
         {selected !== null && <UserDetails key={selected} {...props} id={selected} roles={roles.data} branches={branches.data}
-          onClose={() => setSelected(null)} onChanged={saved} />}
+          onClose={() => setSelected(null)} onChanged={saved} onAccountAction={openAccountAction} />}
       </>}
     </> : <>
       <RemoteState {...branches} />
       <BranchForm {...props} branches={branches.data} allowAssign={assign} allowTransfer={transfer} onSaved={saved} />
     </>}
-    {deleting && <RecordDialog title="Eliminar usuario" onClose={closeDelete}>
-      <p className="text-sm">¿Estás seguro de que quieres eliminar a <strong>{displayName(deleting)}</strong> ({deleting.username})?</p>
-      <p className="text-sm text-muted-foreground">La cuenta dejará de tener acceso y desaparecerá del listado. El historial asociado se conservará.</p>
-      {deletion.error && <p role="alert" className="text-sm text-danger-text">{deletion.error}</p>}
+    {accountAction && <RecordDialog title={accountActions[accountAction.kind].title} onClose={closeAccountAction}>
+      <div className={"flex items-start gap-3 rounded-xl p-4 " + (accountAction.kind === "activate" ? "bg-success-soft" : "bg-amber-soft")}>
+        <span aria-hidden="true" className={"material-symbols-outlined shrink-0 " + (accountAction.kind === "activate" ? "text-brand-text" : "text-amber-text")}>
+          {accountAction.kind === "activate" ? "info" : "warning"}
+        </span>
+        <div className="space-y-1 text-sm">
+          <p>¿Quieres {accountActions[accountAction.kind].verb} a <strong>{displayName(accountAction.user)}</strong> ({accountAction.user.username})?</p>
+          <p>{accountActions[accountAction.kind].warning}</p>
+        </div>
+      </div>
+      {accountMutation.error && <p role="alert" className="text-sm text-danger-text">{accountMutation.error}</p>}
       <div className="flex flex-wrap justify-end gap-2">
-        <button type="button" className={button} disabled={deletion.pending} onClick={closeDelete}>Cancelar</button>
-        <button type="button" className="rounded-lg bg-red-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
-          disabled={deletion.pending} onClick={deleteUser}>{deletion.pending ? "Eliminando…" : "Eliminar usuario"}</button>
+        <button autoFocus type="button" className={button} disabled={accountMutation.pending} onClick={closeAccountAction}>Cancelar</button>
+        <button type="button" className={accountAction.kind === "activate" ? primary : "rounded-lg bg-red-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"}
+          disabled={accountMutation.pending} onClick={confirmAccountAction}>
+          {accountMutation.pending ? accountActions[accountAction.kind].pending : accountActions[accountAction.kind].title}
+        </button>
       </div>
     </RecordDialog>}
+    {createPortal(<div role="status" className={confirmation
+      ? "fixed inset-0 z-50 grid place-items-center bg-black/15 p-4 backdrop-blur-sm overscroll-contain"
+      : "sr-only"}>
+      {confirmation && <div data-action={confirmation.kind} className="user-account-toast flex w-full max-w-md items-center gap-4 rounded-2xl border border-border bg-card p-5 shadow-2xl sm:p-6">
+        <span aria-hidden="true" className={"grid size-14 shrink-0 place-items-center rounded-full " + accountActions[confirmation.kind].tone}>
+          <span className="material-symbols-outlined text-[28px]">{accountActions[confirmation.kind].icon}</span>
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-lg font-bold leading-tight">{accountActions[confirmation.kind].success}</p>
+          <p className="break-words text-sm text-muted-foreground">{confirmation.name}</p>
+        </div>
+      </div>}
+    </div>, document.body)}
     {tab === "users" && manage && <><RemoteState loading={false} error={roles.error} reload={roles.reload} />
       <RemoteState loading={false} error={branches.error} reload={branches.reload} /></>}
   </div>;
@@ -229,11 +320,12 @@ function RoleCard({ role, token, onUnauthorized, onView }: Pick<ScreenProps, "to
 }) {
   const users = useResource<Page<User>>("/users?" + new URLSearchParams({ page: "1", page_size: "1", role_code: role.code }), token, onUnauthorized);
   const count = users.data?.total;
-  return <article className="space-y-4 rounded-2xl border border-border bg-card p-5">
+  const permissions = [...(role.permissions ?? [])].sort((left, right) => Number(right.granted) - Number(left.granted));
+  return <article className="space-y-3 rounded-2xl border border-border bg-card p-4 sm:p-5">
     <header className="flex items-start justify-between gap-3">
       <div>
         <h2><RoleBadge role={role} /></h2>
-        {count !== undefined && <p className="mt-2 text-sm text-muted-foreground">{count} {count === 1 ? "usuario" : "usuarios"}</p>}
+        {count !== undefined && <p className="mt-1.5 text-sm text-muted-foreground">{count} {count === 1 ? "usuario" : "usuarios"}</p>}
         <RemoteState {...users} />
       </div>
       <button type="button" onClick={onView} aria-label={"Ver usuarios de " + role.name}
@@ -241,12 +333,12 @@ function RoleCard({ role, token, onUnauthorized, onView }: Pick<ScreenProps, "to
         <span aria-hidden="true" className="material-symbols-outlined text-[18px]">group</span>
       </button>
     </header>
-    {role.permissions?.length ? <ul className="space-y-1.5" aria-label={"Permisos del rol " + role.name}>
-      {role.permissions.map((permission) => <li key={permission.code} className="flex items-start gap-2 text-sm">
-        <span aria-hidden="true" className={"inline-block w-4 shrink-0 text-center font-semibold " + (permission.granted ? "text-brand-text" : "text-danger-muted")}>
+    {permissions.length ? <ul className="space-y-1" aria-label={"Permisos del rol " + role.name}>
+      {permissions.map((permission) => <li key={permission.code} className="flex items-start gap-2 text-xs leading-relaxed">
+        <span aria-hidden="true" className={"inline-block w-3 shrink-0 text-center font-semibold " + (permission.granted ? "text-brand-text" : "text-danger-muted/65")}>
           {permission.granted ? "✓" : "×"}
         </span>
-        <span className={permission.granted ? "text-foreground" : "text-muted-foreground"}>
+        <span className={permission.granted ? "text-muted-foreground" : "text-muted-foreground/65"}>
           <span className="sr-only">{permission.granted ? "Concedido: " : "Sin conceder: "}</span>
           {permission.name}<span className="sr-only">{permission.scope === "GLOBAL" ? " (global)" : " (sucursal)"}</span>
         </span>
@@ -255,10 +347,10 @@ function RoleCard({ role, token, onUnauthorized, onView }: Pick<ScreenProps, "to
   </article>;
 }
 
-function UserDetails({ id, roles, branches, onClose, onChanged, currentUserId, currentRole, ...props }: ScreenProps & {
-  currentUserId: number; currentRole: string | null;
+function UserDetails({ id, roles, branches, onClose, onChanged, onAccountAction, ...props }: ScreenProps & AccountManager & {
   id: number; roles?: CatalogItem[]; branches?: CatalogItem[];
   onClose: () => void; onChanged: (notice: string) => void;
+  onAccountAction: (kind: AccountAction, user: User) => void;
 }) {
   const { token, permissions, onUnauthorized } = props;
   const url = `/users/${id}`;
@@ -266,8 +358,8 @@ function UserDetails({ id, roles, branches, onClose, onChanged, currentUserId, c
   const actualRoles = useResource<CatalogItem[]>(url + "/roles", token, onUnauthorized);
   const history = useResource<Assignment[]>(url + "/assignments", token, onUnauthorized);
   const [action, setAction] = useState<"edit" | BranchAction | null>("edit");
-  const mutation = useMutation(onUnauthorized);
   const user = profile.data;
+  const canManage = !!user && canManageAccount(user, props);
 
   function refreshed(message: string) {
     setAction(null);
@@ -278,15 +370,18 @@ function UserDetails({ id, roles, branches, onClose, onChanged, currentUserId, c
   }
 
   if (action === "edit") {
+    if (user && !canManage) return <RecordDialog title="Editar usuario" onClose={onClose}>
+      <p className="text-sm text-muted-foreground">No tienes permiso para editar esta cuenta.</p>
+    </RecordDialog>;
     return user
-      ? <UserEditor {...props} user={user} roles={roles}
-          canChangePassword={currentRole === "SUPER_ADMIN" || !user.roles.some((item) => item.code === "SUPER_ADMIN")}
+      ? <UserEditor {...props} user={user} roles={props.currentRole === "SUPER_ADMIN" ? roles : roles?.filter((role) => !isAdministrativeRole(role.code))}
+          canChangePassword={canManage}
           onClose={onClose}
           onDetails={() => setAction(null)} onSaved={() => { refreshed("Usuario actualizado."); onClose(); }} />
       : <RecordDialog title="Editar usuario" onClose={onClose}><RemoteState {...profile} /></RecordDialog>;
   }
 
-  return <RecordDialog title={user ? displayName(user) : "Ficha de usuario"} onClose={() => { if (!mutation.pending) onClose(); }}>
+  return <RecordDialog title={user ? displayName(user) : "Ficha de usuario"} onClose={onClose}>
     {user && <div className="flex items-center gap-3">
       <span aria-hidden="true" className="grid size-11 shrink-0 place-items-center rounded-full bg-brand-action font-bold text-white">
         {user.first_name.charAt(0)}{user.last_name.charAt(0)}
@@ -303,18 +398,13 @@ function UserDetails({ id, roles, branches, onClose, onChanged, currentUserId, c
       </dl>
       <RemoteState {...actualRoles} />
       {!action && <div className="flex flex-wrap gap-2">
-        <button type="button" className={primary} disabled={mutation.pending} onClick={() => setAction("edit")}>Editar usuario</button>
-        {(user.id !== currentUserId || !user.is_active) && <button type="button" className={button} disabled={mutation.pending} onClick={() => {
-          const active = !user.is_active;
-          void mutation.run(() => api(url + (active ? "/activate" : "/deactivate"), { method: "POST" }, token),
-            () => refreshed(active ? "Usuario activado." : "Usuario desactivado."));
-        }}>{user.is_active ? "Desactivar usuario" : "Activar usuario"}</button>}
+        {canManage && <button type="button" className={primary} onClick={() => setAction("edit")}>Editar usuario</button>}
+        {canManage && (user.id !== props.currentUserId || !user.is_active) && <button type="button" className={button} aria-haspopup="dialog" onClick={() => onAccountAction(user.is_active ? "deactivate" : "activate", user)}>{user.is_active ? "Desactivar usuario" : "Activar usuario"}</button>}
         {user.is_active && permissions.includes("ASSIGN_USER_BRANCH") &&
-          <button type="button" className={button} disabled={mutation.pending} onClick={() => setAction("assign")}>Asignar sucursal</button>}
+          <button type="button" className={button} onClick={() => setAction("assign")}>Asignar sucursal</button>}
         {user.is_active && permissions.includes("MOVE_USER_BRANCH") &&
-          <button type="button" className={button} disabled={mutation.pending} onClick={() => setAction("transfer")}>Trasladar usuario</button>}
+          <button type="button" className={button} onClick={() => setAction("transfer")}>Trasladar usuario</button>}
       </div>}
-      {mutation.error && <p role="alert" className="text-sm text-danger-text">{mutation.error}</p>}
       {(action === "assign" || action === "transfer") && <BranchForm {...props} userId={id} branches={branches}
         allowAssign={action === "assign"} allowTransfer={action === "transfer"} onSaved={refreshed} onClose={() => setAction(null)} />}
     </>}

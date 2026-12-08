@@ -9,7 +9,7 @@ export function BarChart({ data, color = "#00A651", height = 180 }: { data: BarD
   const max = maxVal(data);
   const barW = Math.floor(480 / data.length) - 6;
   return (
-    <svg width="100%" viewBox={`0 0 480 ${height}`} preserveAspectRatio="none" style={{ overflow: "visible" }}>
+    <svg width="100%" viewBox={`0 0 480 ${height + 24}`} preserveAspectRatio="none">
       {/* Grid lines */}
       {[0, 0.25, 0.5, 0.75, 1].map((r) => (
         <line key={r} x1={0} x2={480} y1={height * (1 - r)} y2={height * (1 - r)} stroke="var(--line)" strokeWidth={1} />

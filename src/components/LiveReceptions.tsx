@@ -37,18 +37,22 @@ export default function LiveReceptions({ token, permissions, onUnauthorized }: S
     normalize([branch.name, branch.region, branch.address].join(" ")).includes(term));
 
   return <section className="space-y-4 text-foreground" aria-label="Recepciones institucionales">
-    <div className="flex flex-wrap items-end justify-between gap-3">
+    <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h2 className="font-bold">Recepciones</h2>
-        <p className="text-sm text-muted-foreground">Consulta las visitas y los usuarios asignados a cada recepción.</p>
+        <p className="text-xs text-muted-foreground">Consulta las visitas y los usuarios asignados a cada recepción.</p>
       </div>
       <div className="flex flex-wrap gap-2">
-        <select className={control + " !w-auto"} aria-label="Región" value={region} onChange={(event) => setRegion(event.target.value)}>
+        <select className="rounded-xl border border-border bg-background px-3 py-2 text-sm" aria-label="Región" value={region} onChange={(event) => setRegion(event.target.value)}>
           <option value="">Todas las regiones</option>
           {regions.map((item) => <option key={item}>{item}</option>)}
         </select>
-        <input className={control + " !w-auto"} aria-label="Buscar recepción" placeholder="Buscar recepción…" type="search"
-          value={search} onChange={(event) => setSearch(event.target.value)} />
+        <div className="flex items-center gap-2 rounded-xl border border-border bg-card px-3 focus-within:ring-2 focus-within:ring-ring">
+          <span className="material-symbols-outlined text-[16px] text-muted-foreground" aria-hidden="true">search</span>
+          <input className="w-36 min-w-0 bg-transparent py-2 text-sm outline-none placeholder:text-muted-foreground"
+            aria-label="Buscar recepción" placeholder="Buscar recepción…" type="search"
+            value={search} onChange={(event) => setSearch(event.target.value)} />
+        </div>
       </div>
     </div>
     <RemoteState {...branches} />
@@ -72,23 +76,25 @@ function ReceptionCard({ branch, token, permissions, onUnauthorized, total, insi
   const users = useResource<Page<ReceptionUser>>(permissions.includes("MANAGE_USERS")
     ? "/users?page_size=1&branch_id=" + branch.id : null, token, onUnauthorized);
   const metrics = [["Visitas", total], ["Adentro", inside], ["Usuarios", users.data?.total]] as const;
-  return <article className={card + " relative hover:border-ring"}>
+  return <article className="relative flex flex-col gap-3 rounded-2xl border border-border bg-card p-4 hover:shadow-md focus-within:ring-2 focus-within:ring-ring">
     <h3>
       <button type="button" onClick={onOpen} aria-haspopup="dialog"
         className="flex w-full items-center gap-3 text-left after:absolute after:inset-0 after:rounded-2xl">
-        <span aria-hidden="true" className="material-symbols-outlined grid size-10 shrink-0 place-items-center rounded-xl bg-success-soft text-brand-text">store</span>
-        <span><span className="block font-bold">{branch.name}</span>
+        <span aria-hidden="true" className="grid size-11 shrink-0 place-items-center rounded-xl bg-success-soft text-brand-text">
+          <span className="material-symbols-outlined text-[20px]">store</span>
+        </span>
+        <span className="min-w-0"><span className="block text-sm font-bold">{branch.name}</span>
           {branch.region && <span className="block text-xs text-muted-foreground">{branch.region}</span>}</span>
       </button>
     </h3>
-    <dl className="my-4 grid grid-cols-3 gap-2 text-center">
-      {metrics.map(([label, value]) => <div key={label} className="rounded-xl bg-surface-soft p-2">
+    <dl className="grid grid-cols-3 gap-2 text-center">
+      {metrics.map(([label, value]) => <div key={label} className="flex flex-col-reverse rounded-xl bg-surface-raised px-1 py-2">
         <dt className="text-xs text-muted-foreground">{label}</dt>
-        <dd className="font-extrabold text-brand-text">{value === undefined ? "—" : number.format(value)}</dd>
+        <dd className="text-sm font-extrabold tabular-nums text-brand-text">{value === undefined ? "—" : number.format(value)}</dd>
       </div>)}
     </dl>
-    {branch.address && <p className="flex gap-2 text-xs text-muted-foreground">
-      <span className="material-symbols-outlined text-[16px]" aria-hidden="true">location_on</span>{branch.address}
+    {branch.address && <p className="flex items-start gap-2 text-xs text-muted-foreground">
+      <span className="material-symbols-outlined shrink-0 text-[14px]" aria-hidden="true">location_on</span>{branch.address}
     </p>}
   </article>;
 }

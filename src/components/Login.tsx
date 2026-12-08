@@ -5,24 +5,27 @@ import backgroundImage from "../assets/background SeNaSa.jpg";
 import { ApiError, apiMessage, signIn, type Session } from "../api";
 
 export default function Login({ onLogin, theme }: { onLogin: (session: Session) => void; theme: ThemeControl }) {
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
 
   const [pending, setPending] = useState(false);
 
-  const handleLogin = async (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (pending || !username.trim() || !password) return;
+    const form = e.currentTarget;
+    const fields = new FormData(form);
+    const username = String(fields.get("username") ?? "").trim();
+    const password = String(fields.get("password") ?? "");
+    if (pending || !username || !password) return;
     setError("");
     setPending(true);
     try {
-      onLogin(await signIn(username.trim(), password));
+      onLogin(await signIn(username, password));
     } catch (error) {
       setError(error instanceof ApiError && error.status === 401
         ? "Usuario o contraseña incorrectos."
         : apiMessage(error));
-      setPassword("");
+      const passwordInput = form.elements.namedItem("password");
+      if (passwordInput instanceof HTMLInputElement) passwordInput.value = "";
     } finally {
       setPending(false);
     }
@@ -30,7 +33,7 @@ export default function Login({ onLogin, theme }: { onLogin: (session: Session) 
 
   return (
     <div
-      className="relative flex h-screen items-center justify-center overflow-hidden"
+      className="relative flex h-full items-start justify-center overflow-y-auto overscroll-y-contain p-4"
       style={{
         backgroundImage: `linear-gradient(rgba(8, 29, 36, 0.55), rgba(8, 29, 36, 0.6)), url(${backgroundImage})`,
         backgroundSize: "cover",
@@ -38,7 +41,7 @@ export default function Login({ onLogin, theme }: { onLogin: (session: Session) 
       }}
     >
       <div className="absolute inset-0 bg-[#0E2A35]/20" />
-      <div className="relative bg-card/90 backdrop-blur-sm p-8 rounded-2xl shadow-2xl w-full max-w-md border border-border">
+      <div className="relative my-auto bg-card/90 backdrop-blur-sm p-8 rounded-2xl shadow-2xl w-full max-w-md border border-border">
         <div className="absolute right-4 top-4"><ThemeToggle {...theme} /></div>
         <div className="text-center mb-8">
           <div className="inline-flex items-center justify-center w-28 h-28 rounded-full bg-white shadow-lg mb-4 border border-[#E8F5EE] p-1.5 overflow-hidden">
@@ -51,29 +54,35 @@ export default function Login({ onLogin, theme }: { onLogin: (session: Session) 
           <h1 className="text-2xl font-bold" style={{ color: "var(--foreground)", fontFamily: "Nunito" }}>SeNaSa</h1>
           <p className="text-sm text-muted-foreground">Registro de Visitas</p>
         </div>
-        <form onSubmit={handleLogin} className="space-y-4">
+        <form method="post" onSubmit={handleLogin} className="space-y-4">
           {error && (
             <div className="rounded-xl px-4 py-2.5 text-sm font-semibold" style={{ background: "var(--danger-soft)", color: "var(--login-error-text)" }} role="alert">
               {error}
             </div>
           )}
           <div>
-            <label className="block text-xs font-semibold mb-1 text-muted-foreground">Usuario</label>
+            <label className="block text-xs font-semibold mb-1 text-muted-foreground" htmlFor="login-username">Usuario</label>
             <input
               type="text"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
+              id="login-username"
+              name="username"
+              autoComplete="username"
+              autoCapitalize="none"
+              spellCheck={false}
+              required
               className="w-full px-4 py-3 rounded-xl border text-sm outline-none focus:ring-2"
               style={{ borderColor: "var(--border)", color: "var(--foreground)" }}
               placeholder="Ingrese su usuario"
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold mb-1 text-muted-foreground">Contraseña</label>
+            <label className="block text-xs font-semibold mb-1 text-muted-foreground" htmlFor="login-password">Contraseña</label>
             <input
               type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              id="login-password"
+              name="password"
+              autoComplete="current-password"
+              required
               className="w-full px-4 py-3 rounded-xl border text-sm outline-none focus:ring-2"
               style={{ borderColor: "var(--border)", color: "var(--foreground)" }}
               placeholder="Ingrese su contraseña"

@@ -2,9 +2,15 @@
 @import 'tailwindcss';
 
 html,
-body,
+body {
+  height: 100%;
+  overflow: hidden;
+}
+
 #root {
   height: 100%;
+  height: 100dvh;
+  overflow: hidden;
 }
 
 .material-symbols-outlined {
@@ -23,6 +29,18 @@ body,
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
   width: 1em;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sidebar-icon-active {
+    animation: sidebar-icon-select 180ms ease-out;
+  }
+
+  @keyframes sidebar-icon-select {
+    45% {
+      transform: translateX(2px);
+    }
+  }
 }
 
 @theme inline {
@@ -177,4 +195,33 @@ body {
 
 h1, h2, h3, h4, h5, h6 {
   font-family: 'Nunito', sans-serif;
+}
+
+
+@media (prefers-reduced-motion: no-preference) {
+  .user-account-toast {
+    animation-duration: 360ms;
+    animation-timing-function: ease-out;
+    animation-fill-mode: both;
+  }
+
+  .user-account-toast[data-action="activate"] { animation-name: user-activated; }
+  .user-account-toast[data-action="deactivate"] { animation-name: user-deactivated; }
+  .user-account-toast[data-action="delete"] { animation-name: user-deleted; }
+
+  @keyframes user-activated {
+    from { opacity: 0; transform: translateY(16px) scale(0.95); }
+    75% { transform: scale(1.02); }
+    to { opacity: 1; transform: none; }
+  }
+
+  @keyframes user-deactivated {
+    from { opacity: 0; transform: translateY(-12px); }
+    to { opacity: 1; transform: none; }
+  }
+
+  @keyframes user-deleted {
+    from { opacity: 0; transform: scale(1.06); }
+    to { opacity: 1; transform: none; }
+  }
 }

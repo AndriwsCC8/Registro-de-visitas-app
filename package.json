@@ -10,9 +10,11 @@
     "format": "oxfmt"
   },
   "dependencies": {
+    "jspdf": "^4.2.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "recharts": "^3.10.1"
+    "recharts": "^3.10.1",
+    "write-excel-file": "4.1.1"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.0",

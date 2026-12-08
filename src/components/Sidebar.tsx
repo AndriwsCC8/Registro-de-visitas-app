@@ -14,6 +14,7 @@ const navItems: NavItem[] = [
   { id: "visitors", label: "Gestión de Visitantes", icon: "groups" },
   { id: "recepciones", label: "Recepciones", icon: "store" },
   { id: "reports", label: "Reportería", icon: "analytics" },
+  { id: "audit", label: "Auditoría", icon: "fact_check" },
   { id: "users", label: "Usuarios y Permisos", icon: "manage_accounts" },
   { id: "notifications", label: "Notificaciones", icon: "notifications", badge: 3 },
   { id: "config", label: "Configuración", icon: "settings" },
@@ -32,7 +33,7 @@ export default function Sidebar({ view, setView, open, allowedViews, user }: Pro
 
   return (
     <aside
-      className="flex flex-col shrink-0 overflow-hidden transition-all duration-300"
+      className="relative z-[60] flex flex-col shrink-0 overflow-hidden transition-all duration-300"
       style={{
         width: open ? 256 : 72,
         background: "linear-gradient(180deg, var(--sidebar-top) 0%, var(--sidebar-bottom) 100%)",
@@ -60,13 +61,15 @@ export default function Sidebar({ view, setView, open, allowedViews, user }: Pro
       </div>
 
       {/* Nav */}
-      <nav className="flex-1 py-3 px-2.5 space-y-2.5">
+      <nav className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain py-3 px-2.5 space-y-2.5">
         {items.map((item) => {
           const active = view === item.id;
           return (
             <button
               key={item.id}
               onClick={() => setView(item.id)}
+              aria-label={item.label}
+              aria-current={active ? "page" : undefined}
               className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all duration-150 relative group"
               style={{
                 background: active ? "rgba(255,255,255,0.15)" : "transparent",
@@ -85,7 +88,7 @@ export default function Sidebar({ view, setView, open, allowedViews, user }: Pro
                   style={{ height: 24, background: "#00A651" }}
                 />
               )}
-              <span className="material-symbols-outlined shrink-0" style={{ fontSize: 21 }}>
+              <span aria-hidden="true" className={"material-symbols-outlined shrink-0 text-[20px]" + (active ? " sidebar-icon-active" : "")}>
                 {item.icon}
               </span>
               {open && (

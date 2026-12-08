@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { BarChart, DonutChart } from "./Charts";
+import { BarChart, DonutChart, LineChart } from "./Charts";
+import DashboardOperations from "./DashboardOperations";
 import { displayName, RemoteState, statuses, useResource, type Page, type ScreenProps, type Visit } from "./liveRecords";
 
 interface DashboardSummary {
@@ -15,6 +16,7 @@ const numbers = new Intl.NumberFormat("es-DO");
 const dayKey = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Santo_Domingo" });
 const hour = new Intl.DateTimeFormat("es-DO", { hour: "numeric", minute: "2-digit", timeZone: "America/Santo_Domingo" });
 const weekday = new Intl.DateTimeFormat("es-DO", { weekday: "short", timeZone: "UTC" });
+const monthLabels = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
 const chartColors = ["#00A651", "#1973BA", "#19C684", "#5A7099", "#E6A029", "#007338", "#5E58A3", "#007C85", "#B75823"];
 
 export default function LiveOverview({ token, permissions, onUnauthorized, onViewVisits }: ScreenProps & {
@@ -26,9 +28,13 @@ export default function LiveOverview({ token, permissions, onUnauthorized, onVie
   const localStart = new Date(today + "T00:00:00-04:00");
   const localEnd = new Date(localStart.getTime() + 86_400_000);
   const todayQuery = new URLSearchParams({ date_from: localStart.toISOString(), date_to: localEnd.toISOString() });
-  const utcStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), period === "week" ? now.getUTCDate() - 6 : 1));
-  const dayCount = period === "week" ? 7 : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate();
-  const utcEnd = new Date(utcStart.getTime() + dayCount * 86_400_000);
+  const year = now.getUTCFullYear();
+  const daysSinceMonday = (now.getUTCDay() + 6) % 7;
+  const weekStart = new Date(Date.UTC(year, now.getUTCMonth(), now.getUTCDate() - daysSinceMonday));
+  const utcStart = period === "week" ? weekStart : new Date(Date.UTC(year, 0, 1));
+  const utcEnd = period === "week"
+    ? new Date(weekStart.getTime() + 7 * 86_400_000)
+    : new Date(Date.UTC(year + 1, 0, 1));
   const periodQuery = new URLSearchParams({ date_from: utcStart.toISOString(), date_to: utcEnd.toISOString() });
   const todaySummary = useResource<DashboardSummary>("/dashboard/summary?" + todayQuery, token, onUnauthorized);
   const overview = useResource<DashboardSummary>("/dashboard/summary", token, onUnauthorized);
@@ -41,15 +47,22 @@ export default function LiveOverview({ token, permissions, onUnauthorized, onVie
   const metrics = [
     ["Visitas hoy", todaySummary.data?.total_visits, "badge"],
     ["En instalaciones", overview.data?.active_visits, "how_to_reg"],
-    ["Salidas de visitas de hoy", todaySummary.data?.completed_visits, "logout"],
+    ["Visitas de hoy completadas", todaySummary.data?.completed_visits, "logout"],
     ["Visitantes únicos", overview.data?.unique_visitors, "groups"],
   ] as const;
-  const byDay = new Map(series.data?.items.map((item) => [item.date, item.total]));
-  const bars = Array.from({ length: dayCount }, (_, index) => {
-    const date = new Date(utcStart.getTime() + index * 86_400_000);
-    return { label: period === "week" ? weekday.format(date) : String(date.getUTCDate()),
-      value: byDay.get(date.toISOString().slice(0, 10)) ?? 0 };
-  });
+  const totalsByPeriod = new Map<string, number>();
+  for (const item of series.data?.items ?? []) {
+    const key = period === "week" ? item.date : item.date.slice(0, 7);
+    totalsByPeriod.set(key, (totalsByPeriod.get(key) ?? 0) + item.total);
+  }
+  const bars = period === "week"
+    ? Array.from({ length: 7 }, (_, index) => {
+        const date = new Date(weekStart.getTime() + index * 86_400_000);
+        return { label: weekday.format(date), value: totalsByPeriod.get(date.toISOString().slice(0, 10)) ?? 0 };
+      })
+    : monthLabels.map((label, index) => ({
+        label, value: totalsByPeriod.get(year + "-" + String(index + 1).padStart(2, "0")) ?? 0,
+      }));
   const slices = (reasons.data?.items ?? []).filter((item) => item.total > 0).map((item, index) => ({
     name: item.label, value: item.total, color: chartColors[index % chartColors.length], code: item.code,
   }));
@@ -60,7 +73,9 @@ export default function LiveOverview({ token, permissions, onUnauthorized, onVie
     <RemoteState {...overview} />
     <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
       {metrics.map(([label, value, icon]) => <article className={card} key={label}>
-        <span aria-hidden="true" className="material-symbols-outlined grid size-11 place-items-center rounded-xl bg-success-soft text-brand-text">{icon}</span>
+        <span aria-hidden="true" className="grid size-11 place-items-center rounded-xl bg-success-soft text-brand-text">
+          <span className="material-symbols-outlined text-[20px]">{icon}</span>
+        </span>
         <p className="mt-3 text-2xl font-extrabold">{value === undefined ? "—" : numbers.format(value)}</p>
         <p className="text-sm text-muted-foreground">{label}</p>
       </article>)}
@@ -77,11 +92,13 @@ export default function LiveOverview({ token, permissions, onUnauthorized, onVie
         </header>
         <RemoteState {...series} />
         {series.data && <figure aria-label={bars.map((bar) => bar.label + ": " + bar.value).join(", ")}>
-          <div className="overflow-x-auto pb-5"><div className={period === "month" ? "min-w-[37rem]" : "min-w-72"}>
-            <BarChart data={bars} height={170} />
+          <div className="overflow-x-auto"><div className={period === "month" ? "min-w-96" : "min-w-72"}>
+            {period === "week" ? <BarChart data={bars} height={170} />
+              : <LineChart data={bars} height={194} />}
           </div></div>
           <figcaption className="text-xs text-muted-foreground">
-            {series.data.items.length === 0 ? "Sin visitas en este período. " : ""}Entradas agrupadas por día UTC.
+            {series.data.items.length === 0 ? "Sin visitas en este período. " : ""}
+            {period === "month" ? "Entradas por mes de " + year + " (UTC)." : "Entradas agrupadas por día UTC."}
           </figcaption>
         </figure>}
       </article>
@@ -110,7 +127,7 @@ export default function LiveOverview({ token, permissions, onUnauthorized, onVie
         {(recent.loading || recent.error) && <div className="p-5"><RemoteState {...recent} /></div>}
         {recent.data && <div className="overflow-x-auto"><table className="w-full text-left text-sm">
           <thead className="bg-surface-soft text-muted-foreground"><tr>
-            {["ID", "Visitante", "Anfitrión", "Hora", "Estado"].map((label) => <th key={label} scope="col" className="px-4 py-3 text-xs">{label}</th>)}
+            {["ID", "Visitante", "Identificación", "Anfitrión", "Hora", "Estado"].map((label) => <th key={label} scope="col" className="px-4 py-3 text-xs">{label}</th>)}
           </tr></thead>
           <tbody>
             {recent.data.items.map((visit) => <tr key={visit.id} className="border-t border-line">
@@ -120,23 +137,16 @@ export default function LiveOverview({ token, permissions, onUnauthorized, onVie
                   {visit.visitor.first_name.charAt(0)}{visit.visitor.last_name.charAt(0)}
                 </span>{displayName(visit.visitor)}
               </div></td>
+              <td className="px-4 py-3 text-muted-foreground">{visit.visitor.identification ?? "—"}</td>
               <td className="px-4 py-3">{visit.visited_person || "—"}</td>
               <td className="whitespace-nowrap px-4 py-3 text-muted-foreground">{hour.format(new Date(visit.entry_at))}</td>
               <td className="px-4 py-3"><span className={"rounded-full px-2.5 py-1 text-xs font-semibold " + (visit.status === "ACTIVE" ? "bg-success-soft text-brand-text" : "bg-neutral-soft text-muted-foreground")}>{statuses[visit.status] ?? visit.status}</span></td>
             </tr>)}
-            {recent.data.items.length === 0 && <tr><td colSpan={5} className="p-5 text-muted-foreground">Aún no hay visitas registradas.</td></tr>}
+            {recent.data.items.length === 0 && <tr><td colSpan={6} className="p-5 text-muted-foreground">Aún no hay visitas registradas.</td></tr>}
           </tbody>
         </table></div>}
       </article>}
-      <article className={card}>
-        <h2 className="mb-4 font-bold">Actividad de hoy</h2>
-        <RemoteState {...todaySummary} />
-        {todaySummary.data && <ul className="space-y-3 text-sm">
-          <li className="rounded-xl bg-info-soft p-3">Entradas registradas <strong className="float-right">{numbers.format(todaySummary.data.total_visits)}</strong></li>
-          <li className="rounded-xl bg-success-soft p-3">Visitas de hoy completadas <strong className="float-right">{numbers.format(todaySummary.data.completed_visits)}</strong></li>
-          <li className="rounded-xl bg-amber-pale p-3">Visitas de hoy canceladas <strong className="float-right">{numbers.format(todaySummary.data.cancelled_visits)}</strong></li>
-        </ul>}
-      </article>
+      <DashboardOperations token={token} onUnauthorized={onUnauthorized} />
     </div>
   </section>;
 }

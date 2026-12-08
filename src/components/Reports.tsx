@@ -1,186 +1,166 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { ApiError, apiMessage } from "../api";
 import ReportAnalytics from "./ReportAnalytics";
-import ReportAudit from "./ReportAudit";
-import { button, control, displayName, Field, formatDate, pageQuery, Pager, panel, primary,
-  RemoteState, statuses, useResource, type CatalogItem, type Page, type ScreenProps, type Visit } from "./liveRecords";
+import RecordDialog from "./RecordDialog";
+import { button, control, formatDate, primary, type ScreenProps } from "./liveRecords";
+import { currentMonth, downloadReport, makeReport, monthAt, monthLabel, readReports, saveReport, sharePayload,
+  type ReportFormat, type SavedReport } from "./reportFiles";
 
-interface ReportVisit extends Visit {
-  branch: CatalogItem;
-  registered_by: { id: number; first_name: string; last_name: string };
-  visitor: Visit["visitor"] & { identification: string | null };
-  cancellation_reason: string | null;
+const tabs = [["analytics", "Gráficas y Análisis"], ["generated", "Reportes Generados"]] as const;
+const action = primary.replace("bg-brand-strong", "bg-brand-action") + " inline-flex items-center justify-center gap-2";
+
+function Icon({ name }: { name: string }) {
+  return <span className="material-symbols-outlined text-[17px]" aria-hidden="true">{name}</span>;
 }
 
-const groupLabels = {
-  status: "Estado",
-  reason: "Motivo",
-  registered_by: "Usuario que registró",
-  branch: "Sucursal",
-} as const;
+export default function Reports({ token, onUnauthorized, reportScope }: Pick<ScreenProps, "token" | "onUnauthorized"> & { reportScope: string }) {
+  const [tab, setTab] = useState<(typeof tabs)[number][0]>("analytics");
+  const [month, setMonth] = useState(currentMonth);
+  const [reports, setReports] = useState<SavedReport[] | null>(null);
+  const [mode, setMode] = useState<"export" | "generate" | null>(null);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [historyError, setHistoryError] = useState("");
+  const request = useRef<AbortController | null>(null);
+  const months = Array.from({ length: 24 }, (_, index) => monthAt(currentMonth(), -index));
 
-type Group = keyof typeof groupLabels;
-interface Summary {
-  group_by: Group;
-  items: { code: string; label: string; total: number }[];
-}
+  useEffect(() => {
+    let active = true;
+    readReports(reportScope).then((items) => {
+      if (active) setReports(items);
+    }).catch(() => {
+      if (active) {
+        setReports([]);
+        setHistoryError("No se pudo abrir el historial en este navegador.");
+      }
+    });
+    return () => { active = false; request.current?.abort(); };
+  }, [reportScope]);
 
-const counts = new Intl.NumberFormat("es-DO");
-const identifiers = "[1-9][0-9]{0,18}";
-
-export default function Reports({ token, permissions, onUnauthorized, branchName }: ScreenProps & { branchName?: string }) {
-  const global = permissions.includes("VIEW_GLOBAL_REPORTS");
-  const canReport = global || permissions.includes("VIEW_REPORTS");
-  const canAudit = permissions.includes("VIEW_AUDIT_LOGS");
-  const [tab, setTab] = useState<"analytics" | "detail" | "summary" | "audit">(canReport ? "analytics" : "audit");
-  const [page, setPage] = useState(1);
-  const [group, setGroup] = useState<Group>("status");
-  const [filters, setFilters] = useState<Record<string, string>>({});
-  const [filterError, setFilterError] = useState("");
-  const [selected, setSelected] = useState<number | null>(null);
-  const showFilters = tab === "detail" || tab === "summary";
-  const branches = useResource<CatalogItem[]>(global && showFilters ? "/branches" : null, token, onUnauthorized);
-  const reasons = useResource<CatalogItem[]>(showFilters ? "/visit-reasons" : null, token, onUnauthorized);
-  const detail = useResource<Page<ReportVisit>>(tab === "detail" ? "/reports/visits?" + pageQuery(page, filters) : null, token, onUnauthorized);
-  const summaryQuery = new URLSearchParams({ ...filters, group_by: group });
-  const summary = useResource<Summary>(tab === "summary" ? "/reports/visits/summary?" + summaryQuery : null, token, onUnauthorized);
-
-  function changePage(next: number) {
-    setSelected(null);
-    setPage(next);
-  }
-
-  function applyFilters(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const fields = new FormData(event.currentTarget);
-    const next: Record<string, string> = {};
-    for (const name of ["status", "reason_id", "visitor_id", "registered_by_user_id", "branch_id", "search"]) {
-      const value = String(fields.get(name) ?? "").trim();
-      if (value && (name !== "branch_id" || global)) next[name] = value;
+    if (request.current || !mode) return;
+    const format = new FormData(event.currentTarget).get("format") === "pdf" ? "pdf" : "xlsx";
+    const controller = new AbortController();
+    request.current = controller;
+    setPending(true);
+    setError("");
+    try {
+      const report = await makeReport(reportScope, month, format, token, controller.signal);
+      try {
+        await saveReport(report);
+      } catch {
+        setError("No se pudo guardar el reporte en el historial de este navegador.");
+        return;
+      }
+      if (controller.signal.aborted) return;
+      setReports((items) => [report, ...(items ?? [])]);
+      setHistoryError("");
+      setMonth(report.month);
+      setTab("generated");
+      if (mode === "export") downloadReport(report);
+      setMode(null);
+    } catch (failure) {
+      if (controller.signal.aborted) return;
+      if (failure instanceof ApiError && failure.status === 401) onUnauthorized();
+      else setError(failure instanceof ApiError ? apiMessage(failure) : "No se pudo generar el archivo. Intenta de nuevo.");
+    } finally {
+      request.current = null;
+      if (!controller.signal.aborted) setPending(false);
     }
-    const from = String(fields.get("date_from") ?? "");
-    const to = String(fields.get("date_to") ?? "");
-    const start = from ? new Date(from) : null;
-    const end = to ? new Date(to) : null;
-    if ((start && !Number.isFinite(start.getTime())) || (end && !Number.isFinite(end.getTime())) || (start && end && start >= end)) {
-      setFilterError("El fin del período debe ser posterior al inicio. La fecha final es exclusiva.");
-      return;
-    }
-    if (start) next.date_from = start.toISOString();
-    if (end) next.date_to = end.toISOString();
-    setFilters(next);
-    setFilterError("");
-    changePage(1);
   }
 
-  const selectedVisit = detail.data?.items.find((visit) => visit.id === selected);
+  const open = (nextMode: "export" | "generate") => { setError(""); setMode(nextMode); };
+  const close = () => { if (!pending) setMode(null); };
+  const visibleReports = reports?.filter((report) => report.month === month) ?? [];
 
-  return <div className="space-y-4 text-foreground">
-    <nav aria-label="Vistas del reporte" className="inline-flex flex-wrap gap-1 rounded-xl border border-border bg-card p-1">
-      {([["analytics", "Gráficas y Análisis"], ["detail", "Reporte detallado"], ["summary", "Resumen"], ["audit", "Auditoría"]] as const)
-        .filter(([view]) => view === "audit" ? canAudit : canReport).map(([view, label]) =>
-        <button key={view} type="button" aria-pressed={tab === view} onClick={() => setTab(view)}
-          className={tab === view ? primary + " bg-brand-action" : "rounded-lg px-4 py-2 text-sm font-semibold text-muted-foreground"}>
+  return <div className="space-y-5 text-foreground">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <nav aria-label="Vistas de reportería" className="inline-flex flex-wrap gap-1 rounded-xl border border-border bg-card p-1">
+        {tabs.map(([value, label]) => <button key={value} type="button" aria-pressed={tab === value} onClick={() => setTab(value)}
+          className={tab === value ? action : "rounded-lg px-4 py-2 text-sm font-semibold text-muted-foreground"}>
           {label}
         </button>)}
-    </nav>
-    {tab === "audit" && <ReportAudit token={token} onUnauthorized={onUnauthorized} />}
-    {tab === "analytics" && <ReportAnalytics token={token} onUnauthorized={onUnauthorized} />}
-    {showFilters && <>
-    <section className={panel} aria-label="Filtros de reportería">
-      <h2 className="font-bold">Reporte de visitas</h2>
-      <p className="text-sm text-muted-foreground">{global ? "Alcance global" : branchName || "Sucursal asignada"}</p>
-      <form className="space-y-3" onSubmit={applyFilters} onReset={() => { setFilters({}); setFilterError(""); changePage(1); }}>
-        <div className="grid gap-3 md:grid-cols-3">
-          <Field label="Buscar"><input className={control} name="search" maxLength={100} placeholder="Visitante, empresa o destino" /></Field>
-          <Field label="Inicio (hora local)"><input className={control} type="datetime-local" name="date_from" /></Field>
-          <Field label="Fin exclusivo (hora local)"><input className={control} type="datetime-local" name="date_to" /></Field>
-          <Field label="Estado"><select className={control} name="status" defaultValue="">
-            <option value="">Todos</option>
-            {Object.entries(statuses).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
-          </select></Field>
-          <Field label="Motivo"><select className={control} name="reason_id" defaultValue="">
-            <option value="">Todos</option>
-            {reasons.data?.map((reason) => <option key={reason.id} value={reason.id}>{reason.name}</option>)}
-          </select></Field>
-          {global && <Field label="Sucursal"><select className={control} name="branch_id" defaultValue="">
-            <option value="">Todas</option>
-            {branches.data?.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
-          </select></Field>}
-          <Field label="ID de visitante"><input className={control} name="visitor_id" inputMode="numeric" maxLength={19} pattern={identifiers} /></Field>
-          <Field label="ID de quien registró"><input className={control} name="registered_by_user_id" inputMode="numeric" maxLength={19} pattern={identifiers} /></Field>
-        </div>
-        <RemoteState {...reasons} />
-        {global && <RemoteState {...branches} />}
-        {filterError && <p role="alert" className="text-sm text-danger-text">{filterError}</p>}
-        <div className="flex flex-wrap gap-2"><button className={primary}>Aplicar filtros</button>
-          <button type="reset" className={button}>Limpiar</button></div>
-      </form>
-    </section>
-
-    {tab === "detail" ? <section className={panel} aria-label="Detalle del reporte">
-      <RemoteState {...detail} />
-      {detail.data && <>
-        {detail.data.items.length ? <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-surface-raised text-muted-foreground"><tr>
-              {["Visitante", "Sucursal", "Motivo", "Entrada", "Salida", "Estado", "Detalle"].map((title) =>
-                <th className="px-3 py-2" key={title} scope="col">{title}</th>)}
-            </tr></thead>
-            <tbody>{detail.data.items.map((visit) => <tr key={visit.id} className="border-t border-line-soft">
-              <td className="px-3 py-2">{displayName(visit.visitor)}</td>
-              <td className="px-3 py-2">{visit.branch.name}</td>
-              <td className="px-3 py-2">{visit.reason.name}</td>
-              <td className="px-3 py-2">{formatDate(visit.entry_at)}</td>
-              <td className="px-3 py-2">{formatDate(visit.exit_at)}</td>
-              <td className="px-3 py-2">{statuses[visit.status] ?? visit.status}</td>
-              <td className="px-3 py-2"><button type="button" className={button} aria-expanded={selected === visit.id}
-                onClick={() => setSelected(selected === visit.id ? null : visit.id)}>Ver #{visit.id}</button></td>
-            </tr>)}</tbody>
-          </table>
-        </div> : <p className="text-sm text-muted-foreground">No hay visitas para los filtros aplicados.</p>}
-        <Pager page={page} total={detail.data.total} onPage={changePage} />
-      </>}
-      {selectedVisit && <section className="space-y-2 border-t border-border pt-3" aria-label="Información de la visita">
-        <h3 className="font-bold">Visita #{selectedVisit.id} · {displayName(selectedVisit.visitor)}</h3>
-        <dl className="grid gap-2 text-sm sm:grid-cols-2">
-          {[
-            ["Identificación", selectedVisit.visitor.identification], ["Registró", displayName(selectedVisit.registered_by)],
-            ["Destino", selectedVisit.destination], ["Persona visitada", selectedVisit.visited_person],
-            ["Notas", selectedVisit.notes], ["Motivo de cancelación", selectedVisit.cancellation_reason],
-          ].map(([label, value]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd>{value || "—"}</dd></div>)}
-        </dl>
-      </section>}
-    </section> : <section className={panel} aria-label="Resumen agrupado">
-      <div className="max-w-xs"><Field label="Agrupar por">
-        <select className={control} value={group} onChange={(event) => setGroup(event.target.value as Group)}>
-          {Object.entries(groupLabels).filter(([code]) => global || code !== "branch")
-            .map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+      </nav>
+      <div className="flex flex-wrap items-center gap-3">
+        <select aria-label="Mes del reporte" className="rounded-xl border border-border bg-background px-3 py-2 text-sm"
+          value={month} onChange={(event) => setMonth(event.target.value)}>
+          {months.map((key) => <option key={key} value={key}>{monthLabel(key, true)}</option>)}
         </select>
-      </Field></div>
-      <RemoteState {...summary} />
-      {summary.data && <GroupCounts summary={summary.data} />}
-    </section>}
-    </>}
+        <button type="button" disabled={reports === null} onClick={() => open("export")} className={action}><Icon name="download" />Exportar</button>
+      </div>
+    </div>
+    {tab === "analytics" ? <ReportAnalytics token={token} onUnauthorized={onUnauthorized} month={month} />
+      : <section className="overflow-hidden rounded-2xl border border-border bg-card">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
+          <div>
+            <h2 className="font-semibold">Reportes Disponibles</h2>
+            <p className="text-xs text-muted-foreground">Historial guardado en este navegador.</p>
+          </div>
+          <button type="button" disabled={reports === null} onClick={() => open("generate")} className={action}>
+            <Icon name="add" />Generar Reporte
+          </button>
+        </div>
+        {historyError && <p role="alert" className="px-5 py-3 text-sm text-danger-text">{historyError}</p>}
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[640px] text-left text-sm">
+            <thead className="bg-surface-raised text-xs text-muted-foreground"><tr>
+              {["Nombre", "Tipo", "Tamaño", "Fecha", "Estado", "Acción"].map((label) =>
+                <th key={label} scope="col" className="px-5 py-3 font-semibold">{label}</th>)}
+            </tr></thead>
+            <tbody>
+              {visibleReports.map((report) => <ReportRow key={report.id} report={report} />)}
+              {!visibleReports.length && <tr><td colSpan={6} className="px-5 py-10 text-center text-muted-foreground">
+                {reports === null ? "Cargando reportes…" : "Sin reportes generados para " + monthLabel(month, true) + "."}
+              </td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </section>}
+    {mode && <RecordDialog title={mode === "generate" ? "Generar Reporte" : "Exportar Reporte"} onClose={close}>
+      <form className="space-y-4" onSubmit={submit}>
+        <p className="text-sm text-muted-foreground">Período de visitas · {monthLabel(month, true)}</p>
+        <label className="block space-y-1 text-sm">
+          <span>Formato</span>
+          <select className={control} name="format" defaultValue={"pdf" satisfies ReportFormat} disabled={pending}>
+            <option value="pdf">PDF</option><option value="xlsx">Excel (.xlsx)</option>
+          </select>
+        </label>
+        {error && <p role="alert" className="text-sm text-danger-text">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <button type="button" className={button} disabled={pending} onClick={close}>Cancelar</button>
+          <button className={action} disabled={pending}>{pending ? "Preparando archivo…" : mode === "generate" ? "Generar" : "Descargar"}</button>
+        </div>
+      </form>
+    </RecordDialog>}
   </div>;
 }
 
-function GroupCounts({ summary }: { summary: Summary }) {
-  if (!summary.items.length) return <p className="text-sm text-muted-foreground">No hay resultados para esta agrupación.</p>;
-  const items = [...summary.items].sort((a, b) => b.total - a.total || a.label.localeCompare(b.label, "es-DO"));
-  const highest = Math.max(items[0].total, 1);
-  return <table className="w-full text-left text-sm">
-    <thead className="bg-surface-raised text-muted-foreground"><tr>
-      <th scope="col" className="px-3 py-2">{groupLabels[summary.group_by]}</th>
-      <th scope="col" className="px-3 py-2">Visitas</th>
-    </tr></thead>
-    <tbody>{items.map((item) => <tr key={item.code} className="border-t border-line-soft">
-      <th scope="row" className="px-3 py-2 font-medium">{summary.group_by === "status" ? statuses[item.code] ?? item.label : item.label}</th>
-      <td className="px-3 py-2"><div className="flex items-center gap-3">
-        <div className="h-2 min-w-12 max-w-xs flex-1 rounded-full bg-secondary" aria-hidden="true">
-          <div className="h-full rounded-full bg-brand-strong" style={{ width: `${item.total / highest * 100}%` }} />
-        </div>
-        <span className="tabular-nums">{counts.format(item.total)}</span>
-      </div></td>
-    </tr>)}</tbody>
-  </table>;
+function ReportRow({ report }: { report: SavedReport }) {
+  const [shareError, setShareError] = useState(false);
+  const pdf = report.format === "pdf";
+  const canShare = navigator.canShare?.(sharePayload(report));
+  async function share() {
+    setShareError(false);
+    try { await navigator.share(sharePayload(report)); }
+    catch (failure) { if (!(failure instanceof DOMException && failure.name === "AbortError")) setShareError(true); }
+  }
+  return <tr className="border-t border-line-soft hover:bg-surface-raised">
+    <th scope="row" className="px-5 py-4 font-medium">
+      <span className="inline-flex items-center gap-2">
+        <span className={pdf ? "text-danger-text" : "text-brand-text"}><Icon name={pdf ? "picture_as_pdf" : "table_chart"} /></span>{report.title}
+      </span>
+    </th>
+    <td className="px-5 py-4"><span className={"rounded px-2 py-0.5 text-xs font-semibold " + (pdf ? "bg-danger-soft text-danger-text" : "bg-success-soft text-brand-text")}>{pdf ? "PDF" : "Excel"}</span></td>
+    <td className="whitespace-nowrap px-5 py-4 text-muted-foreground">{new Intl.NumberFormat("es-DO", { maximumFractionDigits: 1 }).format(report.blob.size / 1024)} KB</td>
+    <td className="whitespace-nowrap px-5 py-4 text-muted-foreground">{formatDate(report.created)}</td>
+    <td className="px-5 py-4"><span className="rounded-full bg-success-soft px-2.5 py-1 text-xs font-semibold text-brand-text">Disponible</span></td>
+    <td className="px-5 py-4">
+      <div className="flex items-center gap-3">
+        <button type="button" className="text-brand-text" aria-label={"Descargar " + report.title} onClick={() => downloadReport(report)}><Icon name="download" /></button>
+        {canShare && <button type="button" className="text-muted-foreground" aria-label={"Compartir " + report.title} onClick={share}><Icon name="share" /></button>}
+      </div>
+      {shareError && <p role="alert" className="text-xs text-danger-text">No se pudo compartir.</p>}
+    </td>
+  </tr>;
 }

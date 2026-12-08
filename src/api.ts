@@ -32,6 +32,7 @@ interface ApiUser {
 export interface Session {
   token: string;
   identity: ApiUser;
+  idleSessionMinutes: number;
   permissions: string[];
 }
 
@@ -56,7 +57,8 @@ export async function signIn(username: string, password: string): Promise<Sessio
     const result = await api<{ allowed: boolean }>(`/auth/permissions/${code}${query}`, {}, token);
     return result.allowed ? code : null;
   }));
-  return { token, identity, permissions: permissions.filter((code) => code !== null) };
+  const settings = await api<{ idle_session_minutes: number }>("/configuration/session", {}, token);
+  return { token, identity, idleSessionMinutes: settings.idle_session_minutes, permissions: permissions.filter((code) => code !== null) };
 }
 
 export function apiMessage(error: unknown) {
@@ -65,6 +67,8 @@ export function apiMessage(error: unknown) {
     if (error.status === 403) return "No tienes permiso para realizar esta operación.";
     if (error.status === 404) return "El registro solicitado no está disponible.";
     if (error.status === 409) {
+      if (error.detail === "The badge or contractor already has an active visit.")
+        return "El carnet o el contratista ya tiene una visita activa. Consulta el registro existente o registra su salida.";
       if (error.detail === "Another active superadministrator at the same office is required.")
         return "Debe quedar otro superadministrador activo en esta misma oficina.";
       if (error.detail === "The superadministrator must have a current active office before deactivation.")
