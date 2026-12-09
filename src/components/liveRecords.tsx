@@ -11,6 +11,8 @@ export interface Visitor {
   phone: string | null;
   email: string | null;
   contact_masked: boolean;
+  branch_visit_count?: number | null;
+  last_branch_visit_at?: string | null;
   company: string | null;
   visitor_type: CatalogItem | null;
   is_active: boolean;

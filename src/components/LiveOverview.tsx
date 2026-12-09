@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { BarChart, DonutChart, LineChart } from "./Charts";
 import DashboardOperations from "./DashboardOperations";
-import { displayName, RemoteState, statuses, useResource, type Page, type ScreenProps, type Visit } from "./liveRecords";
+import { displayName, formatDate, RemoteState, statuses, useResource, type Page, type ScreenProps, type Visit } from "./liveRecords";
 
 interface DashboardSummary {
   total_visits: number;
@@ -14,7 +14,18 @@ interface DashboardSummary {
 const card = "min-w-0 rounded-2xl border border-border bg-card p-5 shadow-sm";
 const numbers = new Intl.NumberFormat("es-DO");
 const dayKey = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Santo_Domingo" });
-const hour = new Intl.DateTimeFormat("es-DO", { hour: "numeric", minute: "2-digit", timeZone: "America/Santo_Domingo" });
+const entryTime = new Intl.DateTimeFormat("es-DO", {
+  hour: "numeric", minute: "2-digit", hour12: true, timeZone: "America/Santo_Domingo",
+});
+
+function recentEntryLabel(value: string, now = Date.now()) {
+  const entry = new Date(value);
+  const day = dayKey.format(entry);
+  if (day === dayKey.format(now)) return "Hoy a las " + entryTime.format(entry);
+  if (day === dayKey.format(now - 86_400_000)) return "Ayer a las " + entryTime.format(entry);
+  return formatDate(value);
+}
+
 const weekday = new Intl.DateTimeFormat("es-DO", { weekday: "short", timeZone: "UTC" });
 const monthLabels = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
 const chartColors = ["#00A651", "#1973BA", "#19C684", "#5A7099", "#E6A029", "#007338", "#5E58A3", "#007C85", "#B75823"];
@@ -42,7 +53,7 @@ export default function LiveOverview({ token, permissions, onUnauthorized, onVie
   const reasons = useResource<{ items: { code: string; label: string; total: number }[] }>(
     "/dashboard/visits-by-reason?" + periodQuery, token, onUnauthorized);
   const canSeeVisits = permissions.includes("VIEW_VISITS");
-  const recent = useResource<Page<Visit>>(canSeeVisits ? "/visits?page=1&page_size=5" : null, token, onUnauthorized);
+  const recent = useResource<Page<Visit>>(canSeeVisits ? "/visits?page=1&page_size=10" : null, token, onUnauthorized);
 
   const metrics = [
     ["Visitas hoy", todaySummary.data?.total_visits, "badge"],
@@ -127,7 +138,7 @@ export default function LiveOverview({ token, permissions, onUnauthorized, onVie
         {(recent.loading || recent.error) && <div className="p-5"><RemoteState {...recent} /></div>}
         {recent.data && <div className="overflow-x-auto"><table className="w-full text-left text-sm">
           <thead className="bg-surface-soft text-muted-foreground"><tr>
-            {["ID", "Visitante", "Identificación", "Anfitrión", "Hora", "Estado"].map((label) => <th key={label} scope="col" className="px-4 py-3 text-xs">{label}</th>)}
+            {["ID", "Visitante", "Identificación", "Anfitrión", "Fecha y hora de entrada", "Estado"].map((label) => <th key={label} scope="col" className="px-4 py-3 text-xs">{label}</th>)}
           </tr></thead>
           <tbody>
             {recent.data.items.map((visit) => <tr key={visit.id} className="border-t border-line">
@@ -139,7 +150,7 @@ export default function LiveOverview({ token, permissions, onUnauthorized, onVie
               </div></td>
               <td className="px-4 py-3 text-muted-foreground">{visit.visitor.identification ?? "—"}</td>
               <td className="px-4 py-3">{visit.visited_person || "—"}</td>
-              <td className="whitespace-nowrap px-4 py-3 text-muted-foreground">{hour.format(new Date(visit.entry_at))}</td>
+              <td className="whitespace-nowrap px-4 py-3 text-muted-foreground"><time dateTime={visit.entry_at} title={formatDate(visit.entry_at)}>{recentEntryLabel(visit.entry_at)}</time></td>
               <td className="px-4 py-3"><span className={"rounded-full px-2.5 py-1 text-xs font-semibold " + (visit.status === "ACTIVE" ? "bg-success-soft text-brand-text" : "bg-neutral-soft text-muted-foreground")}>{statuses[visit.status] ?? visit.status}</span></td>
             </tr>)}
             {recent.data.items.length === 0 && <tr><td colSpan={6} className="p-5 text-muted-foreground">Aún no hay visitas registradas.</td></tr>}

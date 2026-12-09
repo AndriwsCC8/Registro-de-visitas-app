@@ -428,10 +428,10 @@ function UserEditor({ user, roles, branches, token, onUnauthorized, onSaved, onC
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
-    const values = { first_name: text(fields, "first_name"), last_name: text(fields, "last_name"),
+    const values = { username: text(fields, "username"), first_name: text(fields, "first_name"), last_name: text(fields, "last_name"),
       email: text(fields, "email"), employee_code: text(fields, "employee_code") };
     const roleCode = text(fields, "role_code");
-    if (!values.first_name || !values.last_name) return;
+    if (!values.username || !values.first_name || !values.last_name) return;
     const branchId = Number(fields.get("branch_id"));
     const password = String(fields.get("password") ?? "");
     setPasswordError("");
@@ -443,7 +443,7 @@ function UserEditor({ user, roles, branches, token, onUnauthorized, onSaved, onC
       ? { ...Object.fromEntries(Object.entries(values).filter(([key, value]) => !!value && value !== user[key as keyof typeof values])),
           role_code: roleCode || undefined, password: canChangePassword && password ? password : undefined }
       : { ...values, email: values.email || null, employee_code: values.employee_code || null,
-          username: text(fields, "username"), password,
+          password,
           role_code: roleCode || null, branch_id: branchId || null };
     if (user && Object.values(data).every((value) => value === undefined)) { onClose(); return; }
     void mutation.run(() => api<User>(user ? `/users/${user.id}` : "/users", {
@@ -464,10 +464,12 @@ function UserEditor({ user, roles, branches, token, onUnauthorized, onSaved, onC
       {onDetails && <button type="button" className={button} disabled={mutation.pending} onClick={onDetails}>Ficha y asignaciones</button>}
     </div>}
     <div className="grid gap-3 sm:grid-cols-2">
-      {!user && <>
-        <Field label="Nombre de usuario"><input className={control} name="username" required maxLength={80} pattern=".*\S.*" autoComplete="off" /></Field>
-        <Field label="Contraseña inicial (mínimo 8 caracteres)"><input className={control} type="password" name="password" required minLength={8} maxLength={256} autoComplete="new-password" /></Field>
-      </>}
+      <div className={user ? "sm:col-span-2" : undefined}>
+        <Field label="Nombre de usuario"><input className={control} name="username" defaultValue={user?.username ?? ""}
+          required maxLength={80} pattern=".*\S.*" autoComplete="off" /></Field>
+      </div>
+      {!user && <Field label="Contraseña inicial (mínimo 8 caracteres)"><input className={control}
+        type="password" name="password" required minLength={8} maxLength={256} autoComplete="new-password" /></Field>}
       <Field label="Nombre"><input className={control} name="first_name" defaultValue={user?.first_name} required maxLength={100} pattern=".*\S.*" /></Field>
       <Field label="Apellido"><input className={control} name="last_name" defaultValue={user?.last_name} required maxLength={100} pattern=".*\S.*" /></Field>
       <Field label="Correo"><input className={control} type="email" name="email" defaultValue={user?.email ?? ""} maxLength={254} required={!!user?.email} /></Field>

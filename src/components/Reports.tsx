@@ -13,11 +13,11 @@ function Icon({ name }: { name: string }) {
   return <span className="material-symbols-outlined text-[17px]" aria-hidden="true">{name}</span>;
 }
 
-export default function Reports({ token, onUnauthorized, reportScope }: Pick<ScreenProps, "token" | "onUnauthorized"> & { reportScope: string }) {
-  const [tab, setTab] = useState<(typeof tabs)[number][0]>("analytics");
-  const [month, setMonth] = useState(currentMonth);
+export default function Reports({ token, onUnauthorized, reportScope, initialTab = "analytics", initialMonth, startGeneration, onReportSaved }: Pick<ScreenProps, "token" | "onUnauthorized"> & { reportScope: string; initialTab?: (typeof tabs)[number][0]; initialMonth?: string; startGeneration?: boolean; onReportSaved: () => void }) {
+  const [tab, setTab] = useState<(typeof tabs)[number][0]>(initialTab);
+  const [month, setMonth] = useState(() => initialMonth ?? currentMonth());
   const [reports, setReports] = useState<SavedReport[] | null>(null);
-  const [mode, setMode] = useState<"export" | "generate" | null>(null);
+  const [mode, setMode] = useState<"export" | "generate" | null>(startGeneration ? "generate" : null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [historyError, setHistoryError] = useState("");
@@ -39,7 +39,7 @@ export default function Reports({ token, onUnauthorized, reportScope }: Pick<Scr
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (request.current || !mode) return;
+    if (request.current || !mode || reports === null) return;
     const format = new FormData(event.currentTarget).get("format") === "pdf" ? "pdf" : "xlsx";
     const controller = new AbortController();
     request.current = controller;
@@ -58,6 +58,7 @@ export default function Reports({ token, onUnauthorized, reportScope }: Pick<Scr
       setHistoryError("");
       setMonth(report.month);
       setTab("generated");
+      onReportSaved();
       if (mode === "export") downloadReport(report);
       setMode(null);
     } catch (failure) {
@@ -129,7 +130,7 @@ export default function Reports({ token, onUnauthorized, reportScope }: Pick<Scr
         {error && <p role="alert" className="text-sm text-danger-text">{error}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" className={button} disabled={pending} onClick={close}>Cancelar</button>
-          <button className={action} disabled={pending}>{pending ? "Preparando archivo…" : mode === "generate" ? "Generar" : "Descargar"}</button>
+          <button className={action} disabled={pending || reports === null}>{pending ? "Preparando archivo…" : mode === "generate" ? "Generar" : "Descargar"}</button>
         </div>
       </form>
     </RecordDialog>}

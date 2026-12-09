@@ -1,122 +1,77 @@
 import { useState } from "react";
+import { button, formatDate, RemoteState } from "./liveRecords";
+import { categories, type Category, type useNotifications } from "./useNotifications";
 
-interface Notif {
-  id: number;
-  type: "warning" | "info" | "success" | "error";
-  title: string;
-  msg: string;
-  time: string;
-  read: boolean;
-  category: string;
+const styles = {
+  Visitas: ["event_available", "bg-info-soft text-info-text"],
+  Alertas: ["warning", "bg-amber-pale text-amber-text"],
+  Sistema: ["info", "bg-info-soft text-info-text"],
+  Reportes: ["check_circle", "bg-success-soft text-brand-text"],
+} as const;
+
+const relativeTime = new Intl.RelativeTimeFormat("es-DO", { numeric: "auto" });
+
+function timeLabel(value: string) {
+  const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(value)) / 60_000));
+  if (minutes === 0) return "Ahora";
+  if (minutes < 60) return relativeTime.format(-minutes, "minute");
+  if (minutes < 1440) return relativeTime.format(-Math.floor(minutes / 60), "hour");
+  if (minutes < 2880) return "Ayer";
+  return formatDate(value);
 }
 
-const initial: Notif[] = [
-  { id: 1, type: "warning", title: "Visita pendiente de aprobación", msg: "José Ramírez solicita visitar al Dr. Vargas en el Área Médica (Piso 3).", time: "hace 5 min", read: false, category: "Visitas" },
-  { id: 2, type: "warning", title: "Visitante excede tiempo permitido", msg: "Ana Peña lleva 9 horas en instalaciones. Máximo permitido: 8 horas.", time: "hace 12 min", read: false, category: "Alertas" },
-  { id: 3, type: "info", title: "Nuevo usuario registrado", msg: "Se creó el usuario Ing. Carmen López con rol de Recepcionista.", time: "hace 22 min", read: false, category: "Sistema" },
-  { id: 4, type: "success", title: "Reporte mensual generado", msg: "El reporte de Agosto 2026 está disponible para descarga.", time: "hace 1 hora", read: true, category: "Reportes" },
-  { id: 5, type: "info", title: "Pre-registro de visita", msg: "El Dr. Pérez registró una visita anticipada para mañana a las 10:00 AM.", time: "hace 2 horas", read: true, category: "Visitas" },
-  { id: 6, type: "error", title: "Intento de acceso bloqueado", msg: "El visitante Rosa Méndez (bloqueada) intentó registrar entrada.", time: "hace 3 horas", read: true, category: "Alertas" },
-  { id: 7, type: "success", title: "Backup completado", msg: "El respaldo automático del sistema se completó exitosamente.", time: "hace 5 horas", read: true, category: "Sistema" },
-  { id: 8, type: "info", title: "Actualización de configuración", msg: "Ana Martínez modificó el tiempo de sesión de 60 a 30 minutos.", time: "Ayer 16:45", read: true, category: "Sistema" },
-];
-
-const typeConfig = {
-  warning: { icon: "warning", bg: "#FEF3C7", color: "#F59E0B", iconBg: "#FDE68A" },
-  info: { icon: "info", bg: "#EFF6FF", color: "#00A651", iconBg: "#DBEAFE" },
-  success: { icon: "check_circle", bg: "#E8F5EE", color: "#00A651", iconBg: "#D1FAE5" },
-  error: { icon: "error", bg: "#FEE2E2", color: "#DC2626", iconBg: "#FECACA" },
-};
-
-export default function Notifications() {
-  const [notifs, setNotifs] = useState(initial);
-  const [filter, setFilter] = useState("Todas");
-
-  const categories = ["Todas", "Visitas", "Alertas", "Sistema", "Reportes"];
-  const unread = notifs.filter((n) => !n.read).length;
-
-  const filtered = notifs.filter((n) => filter === "Todas" || n.category === filter);
-
-  const markRead = (id: number) => setNotifs(notifs.map((n) => n.id === id ? { ...n, read: true } : n));
-  const markAll = () => setNotifs(notifs.map((n) => ({ ...n, read: true })));
-
-  return (
-    <div className="space-y-5 max-w-3xl">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="flex gap-1 rounded-xl p-1 bg-white border" style={{ borderColor: "#D1DDED" }}>
-            {categories.map((c) => (
-              <button
-                key={c}
-                onClick={() => setFilter(c)}
-                className="px-3 py-1.5 rounded-lg text-xs font-semibold transition-all"
-                style={{ background: filter === c ? "#00A651" : "transparent", color: filter === c ? "#fff" : "#5A7099" }}
-              >
-                {c}
-              </button>
-            ))}
-          </div>
-          {unread > 0 && (
-            <span className="text-xs font-semibold px-2.5 py-1 rounded-full" style={{ background: "#E8F5EE", color: "#00A651" }}>
-              {unread} sin leer
-            </span>
-          )}
+export default function Notifications({ feed, onVisit, onReports }: {
+  feed: ReturnType<typeof useNotifications>;
+  onVisit: (visitId: number) => void;
+  onReports: (month: string, generate: boolean) => void;
+}) {
+  const [category, setCategory] = useState<Category>("Todas");
+  const visible = feed.items.filter((item) => category === "Todas" || category === item.category);
+  return <section aria-label="Notificaciones" className="max-w-3xl space-y-4 text-foreground">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <div role="group" aria-label="Categoría" className="flex flex-wrap gap-1 rounded-xl border border-border bg-card p-1">
+          {categories.filter((item) => !feed.reception || item !== "Visitas").map((item) => <button key={item} type="button" aria-pressed={category === item}
+            onClick={() => setCategory(item)} className={"rounded-lg px-3 py-1.5 text-xs font-semibold " +
+              (category === item ? "bg-brand-action text-white" : "text-muted-foreground hover:bg-secondary")}>{item}</button>)}
         </div>
-        {unread > 0 && (
-          <button onClick={markAll} className="text-xs font-semibold" style={{ color: "#00A651" }}>
-            Marcar todas como leídas
-          </button>
-        )}
+        <span className="rounded-full bg-success-soft px-2.5 py-1 text-xs font-semibold text-brand-text">{feed.unread} sin leer</span>
       </div>
-
-      <div className="space-y-3">
-        {filtered.map((n) => {
-          const tc = typeConfig[n.type];
-          return (
-            <div
-              key={n.id}
-              className="bg-white rounded-2xl border p-4 flex gap-4 transition-all cursor-pointer"
-              style={{ borderColor: n.read ? "#D1DDED" : "#00A651", borderWidth: n.read ? 1 : 1.5 }}
-              onClick={() => markRead(n.id)}
-            >
-              <div
-                className="shrink-0 flex items-center justify-center rounded-xl"
-                style={{ width: 44, height: 44, background: tc.iconBg }}
-              >
-                <span className="material-symbols-outlined" style={{ fontSize: 22, color: tc.color }}>{tc.icon}</span>
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="text-sm font-semibold" style={{ color: "#0D1B3E" }}>{n.title}</p>
-                    <p className="text-xs mt-0.5 leading-relaxed" style={{ color: "#5A7099" }}>{n.msg}</p>
-                  </div>
-                  <div className="flex flex-col items-end gap-1.5 shrink-0">
-                    <span className="text-xs whitespace-nowrap" style={{ color: "#5A7099" }}>{n.time}</span>
-                    {!n.read && (
-                      <span className="w-2 h-2 rounded-full" style={{ background: "#00A651" }} />
-                    )}
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 mt-2">
-                  <span className="text-xs px-2 py-0.5 rounded-full" style={{ background: tc.bg, color: tc.color }}>{n.category}</span>
-                  {n.type === "warning" && !n.read && (
-                    <button className="text-xs font-semibold px-2.5 py-0.5 rounded-full" style={{ background: "#00A651", color: "#fff" }}>
-                      Revisar
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          );
-        })}
-        {filtered.length === 0 && (
-          <div className="py-16 text-center bg-white rounded-2xl border" style={{ borderColor: "#D1DDED" }}>
-            <span className="material-symbols-outlined" style={{ fontSize: 40, color: "#D1DDED" }}>notifications_off</span>
-            <p className="text-sm mt-2" style={{ color: "#5A7099" }}>No hay notificaciones en esta categoría</p>
-          </div>
-        )}
-      </div>
+      <button type="button" disabled={!feed.unread} onClick={() => feed.markRead(feed.items.map((item) => item.key))}
+        className="text-sm font-semibold text-brand-text disabled:opacity-50">Marcar todas como leídas</button>
     </div>
-  );
+    <RemoteState loading={feed.loading} error={feed.error} reload={feed.refresh} />
+    {!feed.loading && !feed.error && !visible.length && <p className="rounded-2xl border border-border bg-card p-5 text-sm text-muted-foreground">
+      No hay notificaciones en esta categoría.
+    </p>}
+    <ul className="space-y-3">
+      {visible.map((item) => {
+        const unread = !feed.read.has(item.key);
+        const reportMonth = item.reportMonth;
+        const [icon, tone] = styles[item.category];
+        return <li key={item.key} className={"relative flex items-start gap-4 rounded-2xl border bg-card px-4 py-4 " + (unread ? "border-brand-action" : "border-border")}>
+          <span aria-hidden="true" className={"grid size-11 shrink-0 place-items-center rounded-xl " + tone}>
+            <span className="material-symbols-outlined text-[20px]">{icon}</span>
+          </span>
+          <div className="min-w-0 flex-1 space-y-1">
+            <h3 className="text-sm font-bold">{item.title}</h3>
+            <p className="text-sm text-muted-foreground">{item.message}</p>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <span className={"rounded-full px-2 py-0.5 text-xs font-semibold " + tone}>{item.category}</span>
+              {item.visitId !== undefined && <button type="button" className="rounded-full bg-brand-action px-2.5 py-0.5 text-xs font-semibold text-white"
+                onClick={() => { feed.markRead([item.key]); onVisit(item.visitId!); }}>Revisar</button>}
+              {reportMonth && <button type="button" className={button}
+                onClick={() => { feed.markRead([item.key]); onReports(reportMonth, item.reportPending === true); }}>{item.reportPending ? "Generar reporte" : "Ver reportes"}</button>}
+              {unread && <button type="button" className="text-xs font-semibold text-brand-text"
+                onClick={() => feed.markRead([item.key])}>Marcar como leída</button>}
+            </div>
+          </div>
+          <div className="text-right">
+            <time dateTime={item.occurredAt} title={formatDate(item.occurredAt)} className="text-xs text-muted-foreground">{timeLabel(item.occurredAt)}</time>
+            {unread && <span className="ml-auto mt-1 block size-2 rounded-full bg-brand-action"><span className="sr-only">Sin leer</span></span>}
+          </div>
+        </li>;
+      })}
+    </ul>
+  </section>;
 }

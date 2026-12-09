@@ -26,7 +26,7 @@ interface ApiUser {
   first_name: string;
   last_name: string;
   role: string | null;
-  branch: { id: number; name: string } | null;
+  branch: { id: number; code: string; name: string } | null;
 }
 
 export interface Session {
@@ -41,7 +41,11 @@ export async function signIn(username: string, password: string): Promise<Sessio
     method: "POST",
     body: JSON.stringify({ username, password }),
   });
-  const identity = await api<ApiUser>("/auth/me", {}, token);
+  return loadSession(token);
+}
+
+export async function loadSession(token: string, signal?: AbortSignal): Promise<Session> {
+  const identity = await api<ApiUser>("/auth/me", { signal }, token);
   const checks: Array<[string, number?]> = [
     ["VIEW_GLOBAL_REPORTS"], ["MANAGE_USERS"], ["ASSIGN_USER_BRANCH"], ["MOVE_USER_BRANCH"],
     ["MANAGE_BRANCHES"], ["MANAGE_VISITOR_TYPES"], ["MANAGE_VISIT_REASONS"], ["VIEW_AUDIT_LOGS"],
@@ -54,10 +58,10 @@ export async function signIn(username: string, password: string): Promise<Sessio
   }
   const permissions = await Promise.all(checks.map(async ([code, branchId]) => {
     const query = branchId === undefined ? "" : `?branch_id=${branchId}`;
-    const result = await api<{ allowed: boolean }>(`/auth/permissions/${code}${query}`, {}, token);
+    const result = await api<{ allowed: boolean }>(`/auth/permissions/${code}${query}`, { signal }, token);
     return result.allowed ? code : null;
   }));
-  const settings = await api<{ idle_session_minutes: number }>("/configuration/session", {}, token);
+  const settings = await api<{ idle_session_minutes: number }>("/configuration/session", { signal }, token);
   return { token, identity, idleSessionMinutes: settings.idle_session_minutes, permissions: permissions.filter((code) => code !== null) };
 }
 
@@ -67,6 +71,7 @@ export function apiMessage(error: unknown) {
     if (error.status === 403) return "No tienes permiso para realizar esta operación.";
     if (error.status === 404) return "El registro solicitado no está disponible.";
     if (error.status === 409) {
+      if (error.detail === "The username is already registered.") return "Ese nombre de usuario ya está en uso.";
       if (error.detail === "The badge or contractor already has an active visit.")
         return "El carnet o el contratista ya tiene una visita activa. Consulta el registro existente o registra su salida.";
       if (error.detail === "Another active superadministrator at the same office is required.")

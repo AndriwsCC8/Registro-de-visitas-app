@@ -2,6 +2,7 @@ import NewVisitorFields, { newVisitorPayload } from "./NewVisitorFields";
 import { useState, type FormEvent } from "react";
 import { api } from "../api";
 import RecordDialog from "./RecordDialog";
+import { headquartersFloors, managementCatalog } from "./visitDestinationCatalog";
 import { button, control, displayName, Field, formatDate, pageQuery, primary, RemoteState, useMutation, useResource,
   type CatalogItem, type Page, type ScreenProps, type Visit, type Visitor } from "./liveRecords";
 
@@ -9,10 +10,15 @@ const defaultMinutes: Record<string, number> = {
   CIUDADANO: 60, INVITADO: 120, REUNION_INSTITUCIONAL: 180, PROVEEDOR: 240,
   CONSULTOR: 480, CONTRATISTA: 600, AUTORIDAD: 120, TECNICO: 240,
 };
+const badgePattern = String.raw`[A-Za-z0-9]+(?:[ _\-][A-Za-z0-9]+)*`;
+const floorPattern = String.raw`[\p{L}\p{N}]+(?:[ .\-][\p{L}\p{N}]+)*`;
+const badgeHint = "Usa letras y números. Puedes separar los grupos con espacios, guiones o guiones bajos.";
+
 const equipmentOptions = ["Laptop", "Proyector", "Tablet", "Cámara Fotográfica", "Disco Duro Externo", "Herramientas", "Otro"];
 const localDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Santo_Domingo" });
 
-export default function CreateVisit({ token, permissions, onUnauthorized, onSaved, onClose }: ScreenProps & {
+export default function CreateVisit({ token, permissions, onUnauthorized, onSaved, onClose, branchCode }: ScreenProps & {
+  branchCode?: string;
   onSaved: () => void; onClose: () => void;
 }) {
   const canSearch = permissions.includes("VIEW_VISITORS");
@@ -24,6 +30,13 @@ export default function CreateVisit({ token, permissions, onUnauthorized, onSave
   const [createdVisitor, setCreatedVisitor] = useState<Visitor | null>(null);
   const [typeId, setTypeId] = useState("");
   const [reasonId, setReasonId] = useState("");
+  const [managementId, setManagementId] = useState("");
+  const [departmentId, setDepartmentId] = useState("");
+  const [floor, setFloor] = useState("");
+  const headquarters = branchCode === "SEDE_CENTRAL";
+  const centralOffice = headquarters || branchCode === "SEDE_ADMINISTRATIVA";
+  const management = managementCatalog.find((item) => item.id === managementId);
+  const department = management?.units.find((item) => item.id === departmentId);
   const [contractorBadge, setContractorBadge] = useState("");
   const [badgeQuery, setBadgeQuery] = useState("");
   const [hasEquipment, setHasEquipment] = useState(false);
@@ -31,8 +44,8 @@ export default function CreateVisit({ token, permissions, onUnauthorized, onSave
   const [error, setError] = useState("");
   const reasons = useResource<CatalogItem[]>("/visit-reasons", token, onUnauthorized);
   const types = useResource<CatalogItem[]>(canCreateVisitor && newVisitor ? "/visitor-types" : null, token, onUnauthorized);
-  const visitors = useResource<Page<Visitor>>(canSearch && !newVisitor && term !== null
-    ? "/visitors?" + pageQuery(1, { is_active: "true", search: term }) : null, token, onUnauthorized);
+  const visitors = useResource<Page<Visitor>>(canSearch && !newVisitor && !!term
+    ? "/visitors/lookup?" + pageQuery(1, { search: term }) : null, token, onUnauthorized);
   const contractorVisit = useResource<Page<Visit>>(badgeQuery && permissions.includes("VIEW_VISITS")
     ? "/visits?" + new URLSearchParams({ badge_number: badgeQuery, status: "ACTIVE" }) : null, token, onUnauthorized);
   const contractor = contractorVisit.data?.items.find((visit) => {
@@ -58,6 +71,9 @@ export default function CreateVisit({ token, permissions, onUnauthorized, onSave
     setHasEquipment(false);
     setEquipment([]);
     setReasonId("");
+    setManagementId("");
+    setDepartmentId("");
+    setFloor("");
     setError("");
     mutation.clear();
   }
@@ -73,8 +89,8 @@ export default function CreateVisit({ token, permissions, onUnauthorized, onSave
       return;
     }
     const details = {
-      badge_number: read("badge_number"), management: read("management") || null,
-      department: read("department"), floor: read("floor"),
+      badge_number: read("badge_number"), management: centralOffice ? management?.name ?? null : null,
+      department: centralOffice ? department?.name ?? "" : read("department"), floor: read("floor"),
       estimated_minutes: permanent ? null : customDuration ? Number(read("hours")) * 60 : minutes,
       expected_end_date: permanent ? read("expected_end_date") : null,
       reason_detail: needsReasonDetail ? read("reason_detail") : null,
@@ -113,7 +129,7 @@ export default function CreateVisit({ token, permissions, onUnauthorized, onSave
         setBadgeQuery(next);
       }}>
         <Field label="Carnet de contratista"><input className={control} value={contractorBadge} maxLength={50}
-          required placeholder="Número del carnet" onChange={(event) => { setContractorBadge(event.target.value); setBadgeQuery(""); }} /></Field>
+          required pattern={badgePattern} title={badgeHint} placeholder="Número del carnet" onChange={(event) => { setContractorBadge(event.target.value); setBadgeQuery(""); }} /></Field>
         <button className={button}>Consultar carnet</button>
       </form>
       <RemoteState {...contractorVisit} />
@@ -131,10 +147,11 @@ export default function CreateVisit({ token, permissions, onUnauthorized, onSave
     {canSearch && !newVisitor && <>
       <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => { event.preventDefault(); setTerm(search.trim()); }}>
         <Field label="Buscar por nombre o identificación">
-          <input className={control} value={search} maxLength={100} onChange={(event) => setSearch(event.target.value)} />
+          <input className={control} value={search} maxLength={100} required onChange={(event) => setSearch(event.target.value)} />
         </Field>
         <button className={button}>Buscar</button>
       </form>
+      <p className="text-xs text-muted-foreground">Para encontrar a alguien registrado en otra sucursal, escribe su cédula o pasaporte completo.</p>
       <RemoteState {...visitors} />
       {term !== null && <Field label="Selecciona un visitante *"><select className={control} value={visitor?.id ?? ""} disabled={mutation.pending}
         onChange={(event) => chooseVisitor(visitors.data?.items.find((item) => String(item.id) === event.target.value) ?? null)}>
@@ -158,7 +175,7 @@ export default function CreateVisit({ token, permissions, onUnauthorized, onSave
             <Field label="Teléfono"><input className={control} readOnly value={selected.phone ?? "—"} /></Field>
             <Field label="Correo electrónico"><input className={control} readOnly value={selected.email ?? "—"} /></Field>
           </> : newVisitor ? <NewVisitorFields types={types.data} onTypeChange={setTypeId} /> : !canSearch && <Field label="ID de visitante *"><input className={control} name="visitor_id" type="number" min={1} required /></Field>}
-          <Field label="Número de carnet *"><input className={control} name="badge_number" placeholder="Ej. C-045" required maxLength={50} /></Field>
+          <Field label="Número de carnet *"><input className={control} name="badge_number" placeholder="Ej. C-045" required maxLength={50} pattern={badgePattern} title={badgeHint} /></Field>
           {(!newVisitor || createdVisitor) && <Field label="Tipo de visitante"><input className={control} readOnly value={type?.name ?? "—"} /></Field>}
           {permanent ? <>
             <Field label="Tiempo estimado"><input className={control} readOnly value="Sin límite en horas" /></Field>
@@ -166,16 +183,41 @@ export default function CreateVisit({ token, permissions, onUnauthorized, onSave
           </> : customDuration ? <Field label="Tiempo estimado (horas) *"><input key={type?.code} className={control}
             name="hours" type="number" min={0.5} max={24} step={0.5} required defaultValue={minutes ? minutes / 60 : undefined} /></Field>
             : <Field label="Tiempo estimado"><input className={control} readOnly value={minutes === undefined ? "Sin duración definida" : minutes / 60 + " h"} /></Field>}
-          <Field label="Gerencia"><input className={control} name="management" maxLength={150} /></Field>
-          <Field label="Departamento *"><input className={control} name="department" required maxLength={150} /></Field>
-          <Field label="Persona a quien visita *"><input className={control} name="visited_person" required maxLength={200} /></Field>
-          <Field label="Piso a visitar *"><input className={control} name="floor" required maxLength={50} /></Field>
+          {centralOffice && <Field label="Gerencia *">
+            <select className={control} required value={managementId} onChange={(event) => {
+              setManagementId(event.target.value);
+              setDepartmentId("");
+              setFloor("");
+            }}>
+              <option value="">Selecciona una gerencia</option>
+              {managementCatalog.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </Field>}
+          <Field label="Departamento *">{centralOffice ?
+            <select className={control} required disabled={!management} value={departmentId} onChange={(event) => {
+              const next = event.target.value;
+              setDepartmentId(next);
+              if (headquarters) setFloor(next === "div-soporte-tecnico" || next === "calidad-casita" ? "Casita 1" : "");
+            }}>
+              <option value="">{management ? "Selecciona un departamento o unidad" : "Selecciona primero una gerencia"}</option>
+              {management?.units.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select> :
+            <input className={control} name="department" required pattern=".*\S.*" maxLength={150} />}
+          </Field>
+          <Field label="Persona a quien visita *"><input className={control} name="visited_person" required pattern=".*\S.*" maxLength={200} /></Field>
+          <Field label="Piso a visitar *">{headquarters ?
+            <select className={control} name="floor" required value={floor} onChange={(event) => setFloor(event.target.value)}>
+              <option value="">Selecciona un piso o casita</option>
+              {headquartersFloors.map((item) => <option key={item}>{item}</option>)}
+            </select> :
+            <input className={control} name="floor" required maxLength={50} pattern={floorPattern} placeholder="Ej. 2, PB o Sótano 1" title="Usa letras y números para indicar el piso." />}
+          </Field>
           <Field label="Motivo de visita *"><select className={control} required value={reasonId} onChange={(event) => setReasonId(event.target.value)}>
             <option value="">Selecciona un motivo</option>
             {reasons.data?.map((reason) => <option key={reason.id} value={reason.id}>{reason.name}</option>)}
           </select></Field>
         </div>
-        {needsReasonDetail && <Field label="Especifique el motivo *"><input className={control} name="reason_detail" required maxLength={300} /></Field>}
+        {needsReasonDetail && <Field label="Especifique el motivo *"><input className={control} name="reason_detail" required pattern=".*\S.*" maxLength={300} /></Field>}
         <label className="flex items-center gap-2 text-sm font-semibold">
           <input type="checkbox" checked={hasEquipment} onChange={(event) => { setHasEquipment(event.target.checked); if (!event.target.checked) setEquipment([]); }} />
           ¿El visitante trae algún equipo?
@@ -190,11 +232,11 @@ export default function CreateVisit({ token, permissions, onUnauthorized, onSave
           </div>
           {equipment.map((item, index) => item === "Herramientas" ? null : <div key={item} className="space-y-2 rounded-xl bg-surface-raised p-3">
             <p className="text-sm font-semibold">{item}</p>
-            {item === "Otro" ? <Field label="Especifique el equipo *"><input className={control} name={"description-" + index} required maxLength={300} /></Field>
+            {item === "Otro" ? <Field label="Especifique el equipo *"><input className={control} name={"description-" + index} required pattern=".*\S.*" maxLength={300} /></Field>
               : <div className="grid gap-3 sm:grid-cols-3">
-                <Field label="Marca *"><input className={control} name={"brand-" + index} required maxLength={100} /></Field>
-                <Field label="Modelo *"><input className={control} name={"model-" + index} required maxLength={100} /></Field>
-                <Field label="Serial *"><input className={control} name={"serial-" + index} required maxLength={100} /></Field>
+                <Field label="Marca *"><input className={control} name={"brand-" + index} required pattern=".*\S.*" maxLength={100} /></Field>
+                <Field label="Modelo *"><input className={control} name={"model-" + index} required pattern=".*\S.*" maxLength={100} /></Field>
+                <Field label="Serial *"><input className={control} name={"serial-" + index} required pattern=".*\S.*" maxLength={100} /></Field>
               </div>}
           </div>)}
         </div>}

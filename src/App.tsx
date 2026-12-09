@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useState } from "react";
-import type { Session } from "./api";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { api, ApiError, apiMessage, loadSession, type Session } from "./api";
+import { readTabSession, sessionDeadline, tokenExpiry, writeTabSession } from "./tabSession";
 import Header from "./components/Header";
 import Sidebar from "./components/Sidebar";
 import Login from "./components/Login";
@@ -11,6 +12,8 @@ import Reports from "./components/Reports";
 import ReportAudit from "./components/ReportAudit";
 import LiveReceptions from "./components/LiveReceptions";
 import LiveConfiguration from "./components/LiveConfiguration";
+import Notifications from "./components/Notifications";
+import { useNotifications } from "./components/useNotifications";
 
 export type View = "dashboard" | "visits" | "visitors" | "reports" | "audit" | "users" | "config" | "notifications" | "recepciones";
 
@@ -46,46 +49,148 @@ export default function App() {
   }, [dark]);
 
   const theme = { dark, onToggle: () => setDark((value) => !value) };
-  const [view, setView] = useState<View>("dashboard");
+  const [savedSession] = useState(readTabSession);
+  const [restoring, setRestoring] = useState(savedSession !== null);
+  const lastActivity = useRef(savedSession?.lastActivity ?? 0);
+  const [view, setView] = useState<View>(() => (savedSession?.view as View | undefined) ?? "dashboard");
+  const [reviewVisitId, setReviewVisitId] = useState<number>();
+  const [reportTarget, setReportTarget] = useState<{ month: string; generate: boolean }>();
+
+  function navigate(next: View) {
+    setReviewVisitId(undefined);
+    setReportTarget(undefined);
+    setView(next);
+  }
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [userConfirmationShown, setUserConfirmationShown] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
+  const [restoreError, setRestoreError] = useState("");
+  const [restoreAttempt, setRestoreAttempt] = useState(0);
   const signOut = useCallback(() => {
+    lastActivity.current = 0;
+    writeTabSession(null);
+    setRestoring(false);
+    setRestoreError("");
     setSession(null);
+    setReviewVisitId(undefined);
+    setReportTarget(undefined);
     setView("dashboard");
   }, []);
 
-  const idleMinutes = session?.idleSessionMinutes;
   useEffect(() => {
-    if (idleMinutes === undefined) return;
-    const limit = idleMinutes * 60_000;
-    let lastActivity = Date.now();
-    let timer = window.setTimeout(check, limit);
+    if (!restoring || !savedSession) return;
+    if (Date.now() >= sessionDeadline(savedSession.token, savedSession.lastActivity, savedSession.idleMinutes)) {
+      signOut();
+      return;
+    }
+    const controller = new AbortController();
+    loadSession(savedSession.token, controller.signal).then((restored) => {
+      if (controller.signal.aborted || lastActivity.current === 0) return;
+      if (Date.now() >= sessionDeadline(restored.token, savedSession.lastActivity, restored.idleSessionMinutes)) {
+        signOut();
+        return;
+      }
+      setSession(restored);
+      setRestoring(false);
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted || lastActivity.current === 0) return;
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) signOut();
+      else setRestoreError(apiMessage(error));
+    });
+    return () => controller.abort();
+  }, [restoring, savedSession, restoreAttempt, signOut]);
+
+  const idleMinutes = session?.idleSessionMinutes;
+  const accessToken = session?.token;
+  useEffect(() => {
+    if (!accessToken || idleMinutes === undefined) return;
+    let timer: number | undefined;
+    let renewing = false;
+    let retryAt = 0;
+    const controller = new AbortController();
+    const expiry = tokenExpiry(accessToken);
+    const renewalAt = expiry - Math.min(120_000, (expiry - Date.now()) / 2);
+
+    async function renew() {
+      renewing = true;
+      try {
+        const result = await api<{ access_token: string }>("/auth/renew",
+          { method: "POST", signal: controller.signal }, accessToken);
+        if (controller.signal.aborted || lastActivity.current === 0) return;
+        if (Date.now() >= lastActivity.current + idleMinutes! * 60_000) {
+          signOut();
+          return;
+        }
+        writeTabSession({ token: result.access_token, lastActivity: lastActivity.current, idleMinutes: idleMinutes!, view });
+        setSession((current) => current && current.token === accessToken ? { ...current, token: result.access_token } : current);
+      } catch (error) {
+        if (controller.signal.aborted || lastActivity.current === 0) return;
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          signOut();
+          return;
+        }
+        renewing = false;
+        retryAt = Date.now() + 5_000;
+        check();
+      }
+    }
 
     function check() {
       window.clearTimeout(timer);
-      const remaining = limit - (Date.now() - lastActivity);
-      if (remaining <= 0) signOut();
-      else timer = window.setTimeout(check, remaining);
+      const now = Date.now();
+      const deadline = sessionDeadline(accessToken!, lastActivity.current, idleMinutes!);
+      if (now >= deadline) {
+        signOut();
+        return;
+      }
+      const nextRenewal = Math.max(renewalAt, retryAt);
+      if (!renewing && now >= nextRenewal) void renew();
+      timer = window.setTimeout(check, (renewing ? deadline : Math.min(deadline, nextRenewal)) - now);
     }
 
     function activity(event: Event) {
       if (!event.isTrusted) return;
-      if (Date.now() - lastActivity >= limit) { check(); return; }
-      lastActivity = Date.now();
+      if (event instanceof KeyboardEvent &&
+        (event.key === "F5" || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "r"))) return;
+      const now = Date.now();
+      if (now >= sessionDeadline(accessToken!, lastActivity.current, idleMinutes!)) { signOut(); return; }
+      lastActivity.current = now;
+      writeTabSession({ token: accessToken!, lastActivity: now, idleMinutes: idleMinutes!, view });
+      check();
     }
 
+    if (Date.now() >= sessionDeadline(accessToken, lastActivity.current, idleMinutes)) {
+      signOut();
+      return;
+    }
+    writeTabSession({ token: accessToken, lastActivity: lastActivity.current, idleMinutes, view });
+    check();
     const events = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
     events.forEach((event) => window.addEventListener(event, activity, { passive: true }));
     document.addEventListener("visibilitychange", check);
     return () => {
+      controller.abort();
       window.clearTimeout(timer);
       events.forEach((event) => window.removeEventListener(event, activity));
       document.removeEventListener("visibilitychange", check);
     };
-  }, [idleMinutes, signOut]);
+  }, [accessToken, idleMinutes, signOut, view]);
 
-  if (!session) return <Login onLogin={setSession} theme={theme} />;
+  const notifications = useNotifications(session, signOut);
+  if (restoring) return <main className="grid min-h-full place-items-center bg-background p-6 text-foreground">
+    {restoreError ? <div className="space-y-3 text-center">
+      <p role="alert">{restoreError}</p>
+      <div className="flex justify-center gap-4 text-sm font-semibold text-brand-text">
+        <button type="button" onClick={() => { setRestoreError(""); setRestoreAttempt((value) => value + 1); }}>Reintentar</button>
+        <button type="button" onClick={signOut}>Volver al inicio de sesión</button>
+      </div>
+    </div> : <p role="status">Restaurando sesión…</p>}
+  </main>;
+  if (!session) return <Login theme={theme} onLogin={(next) => {
+    lastActivity.current = Date.now();
+    writeTabSession({ token: next.token, lastActivity: lastActivity.current, idleMinutes: next.idleSessionMinutes, view: "dashboard" });
+    setSession(next);
+  }} />;
 
   const { identity, permissions, token } = session;
   const user: AppUser = {
@@ -105,24 +210,36 @@ export default function App() {
   if (["MANAGE_USERS", "ASSIGN_USER_BRANCH", "MOVE_USER_BRANCH"].some((code) => permissions.includes(code))) allowedViews.push("users");
   if (permissions.includes("VIEW_GLOBAL_REPORTS") && permissions.includes("MANAGE_BRANCHES")) allowedViews.push("recepciones");
   if (identity.branch && (identity.role === "ADMIN" || identity.role === "SUPER_ADMIN")) allowedViews.push("config");
+  if (notifications.enabled) allowedViews.push("notifications");
   const currentView = allowedViews.includes(view) ? view : allowedViews[0];
 
   return (
     <div className="flex h-full bg-background overflow-hidden">
-      <Sidebar view={currentView ?? "dashboard"} setView={setView} open={sidebarOpen} allowedViews={allowedViews} user={user} />
+      <Sidebar view={currentView ?? "dashboard"} setView={navigate} unreadNotifications={notifications.unread} open={sidebarOpen} allowedViews={allowedViews} user={user} />
       <div inert={currentView === "users" && userConfirmationShown} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <Header view={currentView ?? "dashboard"} sidebarOpen={sidebarOpen} setSidebarOpen={setSidebarOpen} user={user} onLogout={signOut} theme={theme} />
-        <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain p-6">
+        <Header view={currentView ?? "dashboard"} sidebarOpen={sidebarOpen} setSidebarOpen={setSidebarOpen} user={user} onLogout={signOut} theme={theme}
+          unreadNotifications={notifications.unread} onNotifications={allowedViews.includes("notifications") ? () => navigate("notifications") : undefined} />
+        <main key={currentView} className="module-content min-h-0 flex-1 overflow-y-auto overscroll-y-contain p-6">
           {currentView === "dashboard" && <LiveOverview token={token} permissions={permissions} onUnauthorized={signOut} onViewVisits={() => setView("visits")} />}
-          {currentView === "visits" && <LiveVisits token={token} permissions={permissions} onUnauthorized={signOut} />}
-          {currentView === "visitors" && <LiveVisitors token={token} permissions={permissions} onUnauthorized={signOut} />}
+          {currentView === "visits" && <LiveVisits token={token} permissions={permissions} onUnauthorized={signOut} branchCode={identity.branch?.code} reviewVisitId={reviewVisitId} onReviewHandled={() => setReviewVisitId(undefined)} />}
+          {currentView === "visitors" && <LiveVisitors token={token} permissions={permissions} onUnauthorized={signOut} role={identity.role} />}
           {currentView === "users" && <LiveUsers token={token} permissions={permissions} onUnauthorized={signOut} currentUserId={identity.id} currentRole={identity.role} currentBranchId={identity.branch?.id} onConfirmationVisibilityChange={setUserConfirmationShown} />}
-          {currentView === "reports" && <Reports token={token} onUnauthorized={signOut}
+          {currentView === "reports" && <Reports token={token} onUnauthorized={signOut} initialTab={reportTarget ? "generated" : "analytics"} initialMonth={reportTarget?.month}
+            startGeneration={reportTarget?.generate} onReportSaved={notifications.refresh}
             reportScope={[identity.id, permissions.includes("VIEW_GLOBAL_REPORTS") ? "global" : identity.branch?.id].join(":")} />}
+          {currentView === "notifications" && <Notifications feed={notifications}
+            onVisit={(id) => { setReviewVisitId(id); setView("visits"); }}
+            onReports={(month, generate) => { setReportTarget({ month, generate }); setView("reports"); }} />}
           {currentView === "audit" && <ReportAudit token={token} onUnauthorized={signOut} />}
           {currentView === "recepciones" && <LiveReceptions token={token} permissions={permissions} onUnauthorized={signOut} />}
           {currentView === "config" && <LiveConfiguration token={token} permissions={permissions} onUnauthorized={signOut}
-            onIdleMinutesChanged={(minutes) => setSession((current) => current && { ...current, idleSessionMinutes: minutes })} />}
+            onIdleMinutesChanged={(minutes) => {
+              if (lastActivity.current === 0) return;
+              lastActivity.current = Date.now();
+              const saved = readTabSession();
+              if (saved) writeTabSession({ ...saved, lastActivity: lastActivity.current, idleMinutes: minutes });
+              setSession((current) => current && { ...current, idleSessionMinutes: minutes });
+            }} />}
           {!currentView && (
             <p className="rounded-2xl border border-border bg-card p-5 text-muted-foreground">
               Tu cuenta no tiene acceso a los módulos conectados.

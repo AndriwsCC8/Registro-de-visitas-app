@@ -32,6 +32,15 @@ body {
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .module-content {
+    animation: module-content-enter 200ms cubic-bezier(0.2, 0.75, 0.25, 1);
+  }
+
+  @keyframes module-content-enter {
+    from { opacity: 0; transform: translateY(5px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
   .sidebar-icon-active {
     animation: sidebar-icon-select 180ms ease-out;
   }

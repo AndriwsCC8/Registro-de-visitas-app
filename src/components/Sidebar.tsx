@@ -5,7 +5,7 @@ interface NavItem {
   id: View;
   label: string;
   icon: string;
-  badge?: number;
+
 }
 
 const navItems: NavItem[] = [
@@ -16,7 +16,7 @@ const navItems: NavItem[] = [
   { id: "reports", label: "Reportería", icon: "analytics" },
   { id: "audit", label: "Auditoría", icon: "fact_check" },
   { id: "users", label: "Usuarios y Permisos", icon: "manage_accounts" },
-  { id: "notifications", label: "Notificaciones", icon: "notifications", badge: 3 },
+  { id: "notifications", label: "Notificaciones", icon: "notifications" },
   { id: "config", label: "Configuración", icon: "settings" },
 ];
 
@@ -25,10 +25,11 @@ interface Props {
   setView: (v: View) => void;
   open: boolean;
   allowedViews: View[];
+  unreadNotifications: number;
   user: AppUser;
 }
 
-export default function Sidebar({ view, setView, open, allowedViews, user }: Props) {
+export default function Sidebar({ view, setView, open, allowedViews, user, unreadNotifications }: Props) {
   const items = navItems.filter((item) => allowedViews.includes(item.id));
 
   return (
@@ -64,6 +65,7 @@ export default function Sidebar({ view, setView, open, allowedViews, user }: Pro
       <nav className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain py-3 px-2.5 space-y-2.5">
         {items.map((item) => {
           const active = view === item.id;
+          const badge = item.id === "notifications" ? unreadNotifications : 0;
           return (
             <button
               key={item.id}
@@ -94,15 +96,15 @@ export default function Sidebar({ view, setView, open, allowedViews, user }: Pro
               {open && (
                 <span className="text-[15.5px] font-semibold truncate flex-1 text-left">{item.label}</span>
               )}
-              {open && item.badge && (
+              {open && badge > 0 && (
                 <span
                   className="text-xs font-bold px-1.5 py-0.5 rounded-full"
                   style={{ background: "#00A651", color: "#fff", minWidth: 20, textAlign: "center" }}
                 >
-                  {item.badge}
+                  {badge > 99 ? "99+" : badge}
                 </span>
               )}
-              {!open && item.badge && (
+              {!open && badge > 0 && (
                 <span
                   className="absolute top-1 right-1 w-2 h-2 rounded-full"
                   style={{ background: "#00A651" }}

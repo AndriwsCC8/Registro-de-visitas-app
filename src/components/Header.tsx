@@ -22,9 +22,11 @@ interface Props {
   user: AppUser;
   onLogout: () => void;
   theme: ThemeControl;
+  unreadNotifications: number;
+  onNotifications?: () => void;
 }
 
-export default function Header({ view, sidebarOpen, setSidebarOpen, user, onLogout, theme }: Props) {
+export default function Header({ view, sidebarOpen, setSidebarOpen, user, onLogout, theme, unreadNotifications, onNotifications }: Props) {
   const [confirmLogout, setConfirmLogout] = useState(false);
   const now = new Date();
   const dateStr = now.toLocaleDateString("es-DO", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
@@ -54,10 +56,13 @@ export default function Header({ view, sidebarOpen, setSidebarOpen, user, onLogo
 
       <div className="ml-4 flex min-w-0 shrink items-center gap-3">
         <ThemeToggle {...theme} />
-        <span aria-hidden="true" className="relative hidden size-6 shrink-0 place-items-center text-muted-foreground sm:grid">
-          <span className="material-symbols-outlined text-[20px]">notifications</span>
-          <span className="absolute right-0 top-0 size-2.5 rounded-full border-2 border-card bg-brand-action" />
-        </span>
+        {onNotifications && <button type="button" onClick={onNotifications}
+          aria-label={"Notificaciones (" + unreadNotifications + " sin leer)"}
+          aria-current={view === "notifications" ? "page" : undefined}
+          className="relative grid size-9 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-secondary">
+          <span aria-hidden="true" className="material-symbols-outlined text-[20px]">notifications</span>
+          {unreadNotifications > 0 && <span aria-hidden="true" className="absolute right-1 top-1 size-2.5 rounded-full border-2 border-card bg-brand-action" />}
+        </button>}
         <div className="flex min-w-0 items-center gap-2 border-l border-border pl-3">
           <span aria-hidden="true" className="grid size-[34px] shrink-0 place-items-center rounded-full bg-brand-action text-sm font-bold text-white">
             {initials}
