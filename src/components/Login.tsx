@@ -41,14 +41,14 @@ export default function Login({ onLogin, theme }: { onLogin: (session: Session) 
       }}
     >
       <div className="absolute inset-0 bg-[#0E2A35]/20" />
-      <div className="relative my-auto bg-card/90 backdrop-blur-sm p-8 rounded-2xl shadow-2xl w-full max-w-md border border-border">
+      <div className="login-panel relative my-auto bg-card/90 backdrop-blur-sm p-8 rounded-2xl shadow-2xl w-full max-w-md border border-border">
         <div className="absolute right-4 top-4"><ThemeToggle {...theme} /></div>
         <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-28 h-28 rounded-full bg-white shadow-lg mb-4 border border-[#E8F5EE] p-1.5 overflow-hidden">
+          <div className="inline-flex items-center justify-center size-[7.5rem] rounded-full bg-white shadow-lg mb-4 border border-[#E8F5EE] p-1.5 overflow-hidden">
             <img
               src={senasaLogo}
               alt="Logo de SeNaSa"
-              className="w-full h-full object-cover rounded-full"
+              className="w-full h-full scale-110 object-cover rounded-full"
             />
           </div>
           <h1 className="text-2xl font-bold" style={{ color: "var(--foreground)", fontFamily: "Nunito" }}>SeNaSa</h1>

@@ -24,6 +24,8 @@ export interface Visit {
   reason: CatalogItem;
   entry_at: string;
   exit_at: string | null;
+  badge_return_pending: boolean;
+  completed_by: { first_name: string; last_name: string; username: string } | null;
   destination: string | null;
   visited_person: string | null;
   notes: string | null;

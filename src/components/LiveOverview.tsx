@@ -79,10 +79,10 @@ export default function LiveOverview({ token, permissions, onUnauthorized, onVie
   }));
   const totalReasons = slices.reduce((sum, slice) => sum + slice.value, 0);
 
-  return <section className="space-y-6 text-foreground" aria-label="Dashboard de visitas">
+  return <section className="visit-dashboard space-y-6 text-foreground" aria-label="Dashboard de visitas">
     <RemoteState {...todaySummary} />
     <RemoteState {...overview} />
-    <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+    <div className="dashboard-metrics grid grid-cols-2 gap-4 xl:grid-cols-4">
       {metrics.map(([label, value, icon]) => <article className={card} key={label}>
         <span aria-hidden="true" className="grid size-11 place-items-center rounded-xl bg-success-soft text-brand-text">
           <span className="material-symbols-outlined text-[20px]">{icon}</span>

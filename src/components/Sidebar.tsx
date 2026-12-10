@@ -34,7 +34,7 @@ export default function Sidebar({ view, setView, open, allowedViews, user, unrea
 
   return (
     <aside
-      className="relative z-[60] flex flex-col shrink-0 overflow-hidden transition-all duration-300"
+      className="app-sidebar relative z-[60] flex flex-col shrink-0 overflow-hidden transition-all duration-300"
       style={{
         width: open ? 256 : 72,
         background: "linear-gradient(180deg, var(--sidebar-top) 0%, var(--sidebar-bottom) 100%)",
@@ -44,13 +44,13 @@ export default function Sidebar({ view, setView, open, allowedViews, user, unrea
       <div className="flex items-center gap-3 px-4 py-5 border-b border-white/10">
         <div
           className="shrink-0 flex items-center justify-center rounded-full bg-white/10 overflow-hidden border border-white/20"
-          style={{ width: open ? 54 : 42, height: open ? 54 : 42 }}
+          style={{ width: open ? 58 : 42, height: open ? 58 : 42 }}
         >
           <img
             src={senasaLogo}
             alt="SeNaSa logo"
-            className="object-cover rounded-full"
-            style={{ width: open ? 44 : 32, height: open ? 44 : 32 }}
+            className="scale-105 object-cover rounded-full"
+            style={{ width: open ? 50 : 36, height: open ? 50 : 36 }}
           />
         </div>
         {open && (

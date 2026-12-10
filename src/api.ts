@@ -71,7 +71,15 @@ export function apiMessage(error: unknown) {
     if (error.status === 403) return "No tienes permiso para realizar esta operación.";
     if (error.status === 404) return "El registro solicitado no está disponible.";
     if (error.status === 409) {
+      if (error.detail === "The identification is already registered.")
+        return "Ya existe un visitante con esa cédula o pasaporte. Búscalo como visitante registrado.";
+      if (error.detail === "The phone number is already registered.")
+        return "Ese teléfono ya está registrado. Solo pueden compartirlo contratistas de la misma empresa.";
+      if (error.detail === "The phone number is being updated. Retry the operation.")
+        return "Ese teléfono se está actualizando. Intenta guardar de nuevo.";
       if (error.detail === "The username is already registered.") return "Ese nombre de usuario ya está en uso.";
+      if (error.detail === "The badge is still assigned or the contractor already has an active visit.")
+        return "El carnet sigue asignado o el contratista ya tiene una visita activa. Si la visita anterior terminó, confirma la devolución del carnet en su detalle.";
       if (error.detail === "The badge or contractor already has an active visit.")
         return "El carnet o el contratista ya tiene una visita activa. Consulta el registro existente o registra su salida.";
       if (error.detail === "Another active superadministrator at the same office is required.")

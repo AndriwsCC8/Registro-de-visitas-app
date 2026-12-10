@@ -48,6 +48,8 @@ export default function LiveVisits({ token, permissions, onUnauthorized, branchC
   const [selected, setSelected] = useState<Visit | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [confirmingExit, setConfirmingExit] = useState(false);
+  const [badgeReturnedAtExit, setBadgeReturnedAtExit] = useState(false);
+  const [confirmingBadgeReturn, setConfirmingBadgeReturn] = useState(false);
   const [notice, setNotice] = useState("");
   const list = useResource<Page<Visit>>(canRead ? "/visits?" + pageQuery(page, { search, status }) : null, token, onUnauthorized);
   const review = useResource<Visit>(canRead && reviewVisitId !== undefined ? "/visits/" + reviewVisitId : null, token, onUnauthorized);
@@ -64,23 +66,36 @@ export default function LiveVisits({ token, permissions, onUnauthorized, branchC
   function select(visit: Visit | null, askExit = false) {
     setSelected(visit);
     setConfirmingExit(askExit);
+    setBadgeReturnedAtExit(false);
+    setConfirmingBadgeReturn(false);
     setCancelling(false);
     mutation.clear();
   }
 
+  function returnBadge(visit: Visit) {
+    void mutation.run(() => api<Visit>(`/visits/${visit.id}/return-badge`, { method: "POST" }, token), (updated) => {
+      select(updated);
+      list.reload();
+      setNotice("Devolución del carnet registrada.");
+    });
+  }
+
   function transition(action: "complete" | "cancel", reason?: string) {
     if (!selected || !canUpdate || selected.status !== "ACTIVE") return;
-    const payload = action === "cancel" ? { cancellation_reason: reason } : {};
+    const returned = action === "complete" && selected.badge_return_pending && badgeReturnedAtExit;
+    const payload = action === "cancel" ? { cancellation_reason: reason } : { badge_returned: returned };
     void mutation.run(() => api(`/visits/${selected.id}/${action}`, {
       method: "POST", body: JSON.stringify(payload),
     }, token), () => {
       select(null);
       list.reload();
-      setNotice(action === "cancel" ? "Visita cancelada." : "Salida registrada.");
+      if (action === "cancel") setNotice("Visita cancelada.");
+      else if (returned) setNotice("Salida y devolución del carnet registradas.");
+      else setNotice(selected.badge_return_pending ? "Salida registrada. Carnet pendiente de devolución." : "Salida registrada.");
     });
   }
 
-  return <div className="space-y-4 text-foreground">
+  return <div className="visit-register space-y-4 text-foreground">
     {(review.loading || review.error) && <RemoteState {...review} />}
     {notice && <p role="status" className="text-sm text-brand-text">{notice}</p>}
     <div role="status">
@@ -89,7 +104,7 @@ export default function LiveVisits({ token, permissions, onUnauthorized, branchC
         Hay visitas activas con el tiempo vencido en este listado.
       </p>}
     </div>
-    <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="visit-toolbar flex flex-wrap items-center justify-between gap-3">
       {canRead && <div role="group" aria-label="Filtrar por estado" className="flex flex-wrap gap-2">
         {[["", "Todas"], ...Object.entries(statuses)].map(([code, label]) => <button type="button"
           key={code} aria-pressed={status === code} onClick={() => { setStatus(code); setPage(1); }}
@@ -116,7 +131,8 @@ export default function LiveVisits({ token, permissions, onUnauthorized, branchC
         </button>}
       </div>
     </div>
-    {creating && <CreateVisit token={token} branchCode={branchCode} permissions={permissions} onUnauthorized={onUnauthorized} onClose={() => setCreating(false)} onSaved={() => {
+    {creating && <CreateVisit token={token} branchCode={branchCode} permissions={permissions} onUnauthorized={onUnauthorized} onClose={() => setCreating(false)}
+      onReviewVisit={(visit) => { setCreating(false); select(visit); }} onSaved={() => {
       setCreating(false); setPage(1); list.reload(); setNotice("Visita registrada.");
     }} />}
     {canRead && <section className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm" aria-label="Visitas registradas">
@@ -159,7 +175,25 @@ export default function LiveVisits({ token, permissions, onUnauthorized, branchC
       </div>
       {!!list.data?.total && <div className="border-t border-line p-4"><Pager page={page} total={list.data.total} onPage={setPage} /></div>}
     </section>}
-    {selected && <RecordDialog title={`Visita #${selected.id} · ${displayName(selected.visitor)}`} onClose={() => { if (!mutation.pending) select(null); }}>
+    {selected && confirmingExit && <RecordDialog title="Registrar salida" onClose={() => { if (!mutation.pending) select(null); }}>
+      {mutation.error && <p role="alert" className="text-sm text-danger-text">{mutation.error}</p>}
+      <p className="text-sm">¿Confirmas la salida de <strong>{displayName(selected.visitor)}</strong>?</p>
+      {selected.badge_return_pending && <div className="space-y-1">
+        <label className="flex items-start gap-2 text-sm font-semibold">
+          <input type="checkbox" className="mt-0.5 size-4 accent-brand-action" checked={badgeReturnedAtExit}
+            disabled={mutation.pending} onChange={(event) => setBadgeReturnedAtExit(event.currentTarget.checked)} />
+          <span>Confirmo que recibí el carnet físico {selected.registration_details?.badge_number}.</span>
+        </label>
+        <p className="pl-6 text-xs text-muted-foreground">Si el carnet sigue con el visitante, deja la casilla sin marcar y registra la devolución más tarde desde el detalle.</p>
+      </div>}
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={button} disabled={mutation.pending}
+          onClick={() => { setConfirmingExit(false); mutation.clear(); }}>Volver al detalle</button>
+        <button type="button" className={primary} disabled={mutation.pending}
+          onClick={() => transition("complete")}>{mutation.pending ? "Registrando…" : "Confirmar salida"}</button>
+      </div>
+    </RecordDialog>}
+    {selected && !confirmingExit && <RecordDialog title={`Visita #${selected.id} · ${displayName(selected.visitor)}`} onClose={() => { if (!mutation.pending) select(null); }}>
       <div role="status">
         {selectedDeadline <= now && <p className="rounded-xl bg-amber-soft px-4 py-3 text-sm text-amber-text">
           <strong>Tiempo de visita vencido.</strong> La visita de {displayName(selected.visitor)} sigue activa.
@@ -168,7 +202,17 @@ export default function LiveVisits({ token, permissions, onUnauthorized, branchC
       <dl className="grid gap-2 text-sm sm:grid-cols-2">
         {[
           ["Estado", statuses[selected.status] ?? selected.status], ["Motivo", selected.reason.name],
-          ["Entrada", formatDate(selected.entry_at)], ["Salida", formatDate(selected.exit_at)],
+          ["Entrada", formatDate(selected.entry_at)],
+          ["Salida", <>
+            {formatDate(selected.exit_at)}
+            {selected.status === "COMPLETED" && selected.exit_at && selected.completed_by !== undefined && (
+              <span className="mt-1 block text-xs text-muted-foreground">
+                {selected.completed_by
+                  ? `Salida registrada por ${displayName(selected.completed_by).trim() || selected.completed_by.username}`
+                  : "Salida registrada automáticamente por el sistema"}
+              </span>
+            )}
+          </>] as const,
           ["Destino", selected.destination], ["Persona visitada", selected.visited_person], ["Notas", selected.notes],
           ["Gafete", selected.registration_details?.badge_number], ["Tipo de visitante", selected.registration_details?.visitor_type],
           ["Gerencia", selected.registration_details?.management], ["Departamento", selected.registration_details?.department],
@@ -182,21 +226,28 @@ export default function LiveVisits({ token, permissions, onUnauthorized, branchC
         <ul className="space-y-1 text-sm">{selected.registration_details.equipment.map((item) =>
           <li key={item.type}>{[item.type, item.brand, item.model, item.serial, item.description].filter(Boolean).join(" · ")}</li>)}</ul>
       </section>}
+      {selected.status !== "ACTIVE" && selected.badge_return_pending && (
+        <section aria-label="Devolución del carnet" className="space-y-2 rounded-xl border border-border bg-surface-soft p-4">
+          <p className="text-sm font-semibold">Carnet pendiente de devolución</p>
+          {canUpdate && (confirmingBadgeReturn ? <>
+            <p className="text-sm">¿Recepción ya recuperó el carnet físico {selected.registration_details?.badge_number}?</p>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className={button} disabled={mutation.pending}
+                onClick={() => { setConfirmingBadgeReturn(false); mutation.clear(); }}>Volver al detalle</button>
+              <button type="button" className={primary} disabled={mutation.pending}
+                onClick={() => returnBadge(selected)}>Confirmar devolución</button>
+            </div>
+          </> : <button type="button" className={button} onClick={() => setConfirmingBadgeReturn(true)}>
+            Registrar devolución del carnet
+          </button>)}
+        </section>
+      )}
       {mutation.error && <p role="alert" className="text-sm text-danger-text">{mutation.error}</p>}
       {canUpdate && selected.status === "ACTIVE" && <div className="space-y-3">
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={primary} disabled={mutation.pending || cancelling || confirmingExit} aria-expanded={confirmingExit} onClick={() => { mutation.clear(); setConfirmingExit(true); }}>Registrar salida</button>
+          <button type="button" className={primary} disabled={mutation.pending || cancelling || confirmingExit} aria-expanded={confirmingExit} onClick={() => { mutation.clear(); setBadgeReturnedAtExit(false); setConfirmingExit(true); }}>Registrar salida</button>
           <button type="button" className={button} aria-expanded={cancelling} disabled={mutation.pending} onClick={() => { setConfirmingExit(false); mutation.clear(); setCancelling(!cancelling); }}>Cancelar visita</button>
         </div>
-        {confirmingExit && <section aria-label="Confirmar salida" className="space-y-3 rounded-xl border border-border bg-surface-soft p-4">
-          <p className="text-sm">¿Confirmas la salida de <strong>{displayName(selected.visitor)}</strong>?</p>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className={button} disabled={mutation.pending}
-              onClick={() => { setConfirmingExit(false); mutation.clear(); }}>Volver al detalle</button>
-            <button type="button" className={primary} disabled={mutation.pending}
-              onClick={() => transition("complete")}>{mutation.pending ? "Registrando…" : "Confirmar salida"}</button>
-          </div>
-        </section>}
         {cancelling && <form className="space-y-2" onSubmit={(event) => {
           event.preventDefault();
           const reason = String(new FormData(event.currentTarget).get("reason") ?? "").trim();

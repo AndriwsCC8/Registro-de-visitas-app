@@ -36,7 +36,7 @@ export default function Header({ view, sidebarOpen, setSidebarOpen, user, onLogo
   const accountContext = user.role + " - " + user.branch;
 
   return (
-    <header className="shrink-0 bg-card border-b flex items-center justify-between px-6 py-3 border-border">
+    <header className="app-header shrink-0 bg-card border-b flex items-center justify-between px-6 py-3 border-border">
       <div className="flex items-center gap-4">
         <button
           onClick={() => setSidebarOpen(!sidebarOpen)}
