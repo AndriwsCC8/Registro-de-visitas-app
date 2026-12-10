@@ -1,5 +1,5 @@
 import NewVisitorFields, { newVisitorPayload } from "./NewVisitorFields";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../api";
 import RecordDialog from "./RecordDialog";
 import { button, control, displayName, Field, formatDate, pageQuery, Pager, primary,
@@ -12,6 +12,16 @@ export default function LiveVisitors({ token, permissions, onUnauthorized, role 
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
   const [draft, setDraft] = useState("");
+
+  useEffect(() => {
+    const query = draft.trim();
+    const timer = window.setTimeout(() => {
+      setPage(1);
+      setSearch(query);
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [draft]);
+
   const [active, setActive] = useState("");
   const [type, setType] = useState("");
   const [selected, setSelected] = useState<Visitor | null>(null);
@@ -84,7 +94,7 @@ export default function LiveVisitors({ token, permissions, onUnauthorized, role 
             <button className="grid size-9 place-items-center text-muted-foreground" aria-label="Buscar visitante">
               <span aria-hidden="true" className="material-symbols-outlined text-[18px]">search</span>
             </button>
-            <input type="search" className="w-40 bg-transparent py-2 pr-3 text-sm" aria-label="Buscar visitante" placeholder="Buscar visitante…"
+            <input type="search" className="w-40 bg-transparent py-2 pr-3 text-sm" aria-label="Buscar por nombre o identificación" placeholder="Buscar visitante…"
               maxLength={100} value={draft} onChange={(event) => {
                 setDraft(event.target.value);
                 if (!event.target.value.trim()) { setPage(1); setSearch(""); }

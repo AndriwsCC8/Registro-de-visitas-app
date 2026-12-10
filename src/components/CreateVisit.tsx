@@ -156,7 +156,7 @@ export default function CreateVisit({ token, permissions, onUnauthorized, onSave
       {canCreateVisitor && <button type="button" className={newVisitor ? primary : button} aria-pressed={newVisitor}
         disabled={mutation.pending} onClick={() => { if (!newVisitor) chooseVisitor(null); setNewVisitor(true); }}>Nuevo visitante</button>}
     </div>}
-    {permissions.includes("VIEW_VISITS") && <section className="space-y-2 rounded-xl border border-border p-3" aria-label="Consultar carnet de contratista">
+    {!newVisitor && permissions.includes("VIEW_VISITS") && <section className="space-y-2 rounded-xl border border-border p-3" aria-label="Consultar carnet de contratista">
       <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
         event.preventDefault();
         if (!badgeDigitsInRange.test(contractorBadge)) {

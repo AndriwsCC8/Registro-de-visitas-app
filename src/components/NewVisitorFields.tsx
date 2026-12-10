@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { control, Field, type CatalogItem } from "./liveRecords";
 
-const namePattern = String.raw`[\p{L}\p{M}]+(?:[ .'’\-]+[\p{L}\p{M}]+)*`;
+const namePattern = String.raw`(?=.*\S)[^\p{N}]{1,20}`;
 const cedulaPattern = String.raw`(?:[0-9]{11}|[0-9]{3}-[0-9]{7}-[0-9])`;
 const passportPattern = String.raw`[A-Za-z0-9]+`;
 const phonePattern = String.raw`(?=(?:[^0-9]*[0-9]){7,15}[^0-9]*$)\+?(?:[0-9]|\([0-9]+\))(?:[ \-]?(?:[0-9]|\([0-9]+\)))*`;
@@ -22,8 +22,8 @@ export default function NewVisitorFields({ types, onTypeChange }: {
   const [documentType, setDocumentType] = useState("cedula");
 
   return <>
-    <Field label="Nombre *"><input className={control} name="first_name" required maxLength={20} pattern={namePattern} title="Máximo 20 caracteres. Puedes usar letras, espacios, puntos, guiones y apóstrofos." /></Field>
-    <Field label="Apellido *"><input className={control} name="last_name" required maxLength={20} pattern={namePattern} title="Máximo 20 caracteres. Puedes usar letras, espacios, puntos, guiones y apóstrofos." /></Field>
+    <Field label="Nombre *"><input className={control} name="first_name" required maxLength={20} pattern={namePattern} title="Máximo 20 caracteres, sin números." /></Field>
+    <Field label="Apellido *"><input className={control} name="last_name" required maxLength={20} pattern={namePattern} title="Máximo 20 caracteres, sin números." /></Field>
     <Field label="Tipo de identificación"><select className={control} value={documentType} onChange={(event) => setDocumentType(event.target.value)}>
       <option value="cedula">Cédula</option><option value="pasaporte">Pasaporte</option>
     </select></Field>

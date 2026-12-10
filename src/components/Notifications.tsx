@@ -56,6 +56,12 @@ export default function Notifications({ feed, onVisit, onReports }: {
           <div className="min-w-0 flex-1 space-y-1">
             <h3 className="text-sm font-bold">{item.title}</h3>
             <p className="text-sm text-muted-foreground">{item.message}</p>
+            {(item.branchName || item.actorBranchName) && <p className="text-xs text-muted-foreground">
+              {item.branchName && <>Sucursal · <strong>{item.branchName}</strong></>}
+              {item.actorBranchName && item.actorBranchName !== item.branchName && <>
+                {item.branchName && "  |  "}Sede del usuario · <strong>{item.actorBranchName}</strong>
+              </>}
+            </p>}
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <span className={"rounded-full px-2 py-0.5 text-xs font-semibold " + tone}>{item.category}</span>
               {item.visitId !== undefined && <button type="button" className="rounded-full bg-brand-action px-2.5 py-0.5 text-xs font-semibold text-white"

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, ApiError, apiMessage, type Session } from "../api";
 import { currentMonth, monthAt, monthLabel, readReports } from "./reportFiles";
 
-interface ServerEvent { key: string; kind: string; occurred_at: string; visit_id: number | null; subject: string | null; actor_name: string | null }
+interface ServerEvent { key: string; kind: string; occurred_at: string; visit_id: number | null; subject: string | null; actor_name: string | null; branch_id: number | null; branch_name: string | null; actor_branch_name: string | null }
 
 export const categories = ["Todas", "Visitas", "Alertas", "Sistema", "Reportes"] as const;
 export type Category = (typeof categories)[number];
@@ -13,11 +13,13 @@ export interface NotificationItem {
   message: string;
   occurredAt: string;
   visitId?: number;
+  branchName?: string;
+  actorBranchName?: string;
   reportMonth?: string;
   reportPending?: boolean;
 }
 
-function toNotification(event: ServerEvent): NotificationItem {
+function toNotification(event: ServerEvent, currentBranch?: number): NotificationItem {
   const subject = event.subject || "El visitante";
   const actor = event.actor_name;
   const contents: Record<string, [NotificationItem["category"], string, string]> = {
@@ -26,11 +28,19 @@ function toNotification(event: ServerEvent): NotificationItem {
     EXIT: ["Visitas", "Salida registrada", (actor ? actor + " registró la salida de " : "Se registró la salida de ") + subject + "."],
     CANCELLED: ["Visitas", "Visita cancelada", (actor ? actor + " canceló la visita de " : "Se canceló la visita de ") + subject + "."],
     BLOCKED_VISITOR_ENTRY: ["Alertas", "Intento de acceso bloqueado", actor ? actor + " intentó registrar la entrada de un visitante inactivo." : "Se intentó registrar la entrada de un visitante inactivo."],
+    CHANGE_USER_ROLE: ["Sistema", "Rol de usuario actualizado", (actor ? actor + " cambió el rol de " : "Se cambió el rol de ") + (event.subject || "una cuenta") + "."],
+    ASSIGN_USER_BRANCH: ["Sistema", "Usuario asignado a una sucursal", (actor ? actor + " asignó a " : "Se asignó a ") + (event.subject || "un usuario") + " a la sucursal indicada."],
+    MOVE_USER_BRANCH: ["Sistema", "Usuario trasladado de sucursal", (actor ? actor + " trasladó a " : "Se trasladó a ") + (event.subject || "un usuario") + " a la sucursal indicada."],
     CREATE_USER: ["Sistema", "Nuevo usuario registrado", (actor ? actor + " creó " : "Se creó ") + (event.subject ? "la cuenta " + event.subject + "." : "una cuenta en la sucursal.")],
     UPDATE_BRANCH_CONFIGURATION: ["Sistema", "Configuración actualizada", actor ? actor + " modificó la configuración de esta sucursal." : "Se modificó la configuración de esta sucursal."],
   };
   const [category, title, message] = contents[event.kind] ?? ["Sistema", "Actividad del sistema", ""];
-  return { key: event.key, category, title, message, occurredAt: event.occurred_at, visitId: event.visit_id ?? undefined };
+  return {
+    key: event.key, category, title, message, occurredAt: event.occurred_at,
+    visitId: event.branch_id === currentBranch ? event.visit_id ?? undefined : undefined,
+    branchName: event.branch_name ?? undefined,
+    actorBranchName: event.actor_branch_name ?? undefined,
+  };
 }
 
 export function useNotifications(session: Session | null, onUnauthorized: () => void) {
@@ -75,7 +85,7 @@ export function useNotifications(session: Session | null, onUnauthorized: () => 
           onUnauthorized();
           return;
         }
-        const items = server.status === "fulfilled" ? server.value.map(toNotification) : [];
+        const items = server.status === "fulfilled" ? server.value.map((event) => toNotification(event, branch)) : [];
         if (reportScope && reports.status === "fulfilled") {
           const thisMonth = currentMonth();
           const closedMonth = monthAt(thisMonth, -1);
@@ -106,7 +116,7 @@ export function useNotifications(session: Session | null, onUnauthorized: () => 
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [token, storageKey, reportScope, actor, onUnauthorized, reload]);
+  }, [token, storageKey, reportScope, actor, branch, onUnauthorized, reload]);
 
   const current = events?.scope === storageKey ? events : undefined;
   const read = new Set(readState?.scope === storageKey ? readState.keys : []);
