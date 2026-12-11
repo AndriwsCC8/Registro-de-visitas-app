@@ -154,7 +154,9 @@ function ReceptionDetails({ branch, token, permissions, onUnauthorized, onClose 
     <RemoteState {...receptionists} />
     <div className="grid gap-4 sm:grid-cols-3">
       {metrics.map(([label, total, icon]) => <article key={label} className="flex items-center gap-3 rounded-2xl border border-border bg-card p-4">
-        <span className="material-symbols-outlined grid size-10 shrink-0 place-items-center rounded-xl bg-success-soft text-brand-text" aria-hidden="true">{icon}</span>
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-success-soft text-brand-text" aria-hidden="true">
+          <span className="material-symbols-outlined text-[20px] leading-none">{icon}</span>
+        </span>
         <div><p className="text-xl font-extrabold">{total === undefined ? "—" : number.format(total)}</p>
           <p className="text-xs text-muted-foreground">{label}</p></div>
       </article>)}
