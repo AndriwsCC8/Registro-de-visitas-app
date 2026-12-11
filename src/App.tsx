@@ -208,7 +208,7 @@ export default function App() {
   if (permissions.includes("VIEW_VISITS") || permissions.includes("CREATE_VISIT")) allowedViews.push("visits");
   if (permissions.includes("VIEW_VISITORS") || permissions.includes("CREATE_VISITOR")) allowedViews.push("visitors");
   if (["MANAGE_USERS", "ASSIGN_USER_BRANCH", "MOVE_USER_BRANCH"].some((code) => permissions.includes(code))) allowedViews.push("users");
-  if (permissions.includes("VIEW_GLOBAL_REPORTS") && permissions.includes("MANAGE_BRANCHES")) allowedViews.push("recepciones");
+  if (identity.role === "SUPER_ADMIN" && permissions.includes("VIEW_GLOBAL_REPORTS") && permissions.includes("MANAGE_BRANCHES")) allowedViews.push("recepciones");
   if (identity.branch && (identity.role === "ADMIN" || identity.role === "SUPER_ADMIN")) allowedViews.push("config");
   if (notifications.enabled) allowedViews.push("notifications");
   const currentView = allowedViews.includes(view) ? view : allowedViews[0];

@@ -103,6 +103,7 @@ export default function LiveUsers(props: ScreenProps & AccountManager & {
   const [branch, setBranch] = useState("");
   const [creating, setCreating] = useState(false);
   const [selected, setSelected] = useState<number | null>(null);
+  const [editing, setEditing] = useState(false);
   const [notice, setNotice] = useState("");
   const [accountAction, setAccountAction] = useState<{ kind: AccountAction; user: User } | null>(null);
   const [confirmation, setConfirmation] = useState<{ kind: AccountAction; name: string } | null>(null);
@@ -204,20 +205,25 @@ export default function LiveUsers(props: ScreenProps & AccountManager & {
             onView={() => { setDraft(""); setSearch(""); setStatus(""); setBranch(""); setRole(item.code); setPage(1); setTab("users"); }} />)}
         </div>
       </section> : <>
-        {creating && <UserEditor {...props} roles={roles.data} branches={assign ? branches.data : undefined}
-          onClose={() => setCreating(false)} onSaved={(user) => { setCreating(false); setSelected(user.id); saved("Usuario creado."); }} />}
-        <section className="overflow-hidden rounded-2xl border border-border bg-card" aria-label="Lista de usuarios">
+        {creating && <UserEditor {...props} roles={props.currentRole === "SUPER_ADMIN" ? roles.data : roles.data?.filter((role) => role.code !== "SUPER_ADMIN")} branches={assign ? branches.data : undefined}
+          onClose={() => setCreating(false)} onSaved={(user) => { setCreating(false); setEditing(false); setSelected(user.id); saved("Usuario creado."); }} />}
+        <div className={selected === null ? "" : "grid gap-4 xl:grid-cols-[minmax(0,1fr)_22.5rem]"}>
+        <section className="min-w-0 overflow-hidden rounded-2xl border border-border bg-card" aria-label="Lista de usuarios">
           {(list.loading || list.error) && <div className="p-4"><RemoteState {...list} /></div>}
           {list.data && <>
             {list.data.items.length ? <div className="overflow-x-auto"><table className="w-full text-left text-sm">
               <thead className="bg-surface-raised text-muted-foreground"><tr>{["Usuario", "Correo", "Rol", "Sucursal", "Último Acceso", "Estado", "Acciones"].map((title) => <th className="px-4 py-3 text-xs font-semibold" key={title} scope="col">{title}</th>)}</tr></thead>
-              <tbody>{list.data.items.map((user) => <tr key={user.id} className="border-t border-line hover:bg-surface-raised">
-                <td className="px-4 py-3"><div className="flex items-center gap-3">
+              <tbody>{list.data.items.map((user) => <tr key={user.id}
+                className={"cursor-pointer border-t border-line hover:bg-surface-raised " + (selected === user.id ? "bg-info-soft" : "")}
+                onClick={() => { setCreating(false); setEditing(false); setSelected(user.id); }}>
+                <td className="px-4 py-3"><button type="button" className="flex items-center gap-3 text-left"
+                  aria-controls={selected === user.id ? "user-detail" : undefined} aria-expanded={selected === user.id}
+                  onClick={(event) => { event.stopPropagation(); setCreating(false); setEditing(false); setSelected(user.id); }}>
                   <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-full bg-brand-action font-bold text-white">
                     {user.first_name.charAt(0)}{user.last_name.charAt(0)}
                   </span>
                   <div><span className="font-bold">{displayName(user)}</span><span className="block text-xs text-muted-foreground">{user.username}</span></div>
-                </div></td>
+                </button></td>
                 <td className="px-4 py-3 text-muted-foreground">{user.email || "—"}</td>
                 <td className="px-4 py-3"><div className="flex flex-wrap gap-1">
                   {user.roles.length ? user.roles.map((item) => <RoleBadge key={item.id} role={item} />) : "Sin rol"}
@@ -229,8 +235,8 @@ export default function LiveUsers(props: ScreenProps & AccountManager & {
                   </time> : user.last_access_at === null ? "Sin registro" : <span title="Reinicia la API para cargar el campo Último Acceso.">API sin actualizar</span>}
                 </td>
                 <td className="px-4 py-3"><span className={"rounded-full px-2.5 py-1 text-xs font-semibold " + (user.is_active ? "bg-success-soft text-brand-text" : "bg-neutral-soft text-muted-foreground")}>{user.is_active ? "Activo" : "Inactivo"}</span></td>
-                <td className="px-4 py-3">{canManageAccount(user, props) && <div className="flex items-center gap-1"><button type="button" className="grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-secondary"
-                  aria-label={"Editar a " + displayName(user)} title="Editar usuario" aria-haspopup="dialog" onClick={() => { setCreating(false); setSelected(user.id); setNotice(""); }}>
+                <td className="px-4 py-3">{canManageAccount(user, props) && <div className="flex items-center gap-1" onClick={(event) => event.stopPropagation()}><button type="button" className="grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-secondary"
+                  aria-label={"Editar a " + displayName(user)} title="Editar usuario" aria-haspopup="dialog" onClick={() => { setCreating(false); setSelected(user.id); setEditing(true); setNotice(""); }}>
                   <span aria-hidden="true" className="material-symbols-outlined text-[18px]">edit</span>
                 </button>
                 {(user.id !== props.currentUserId || !user.is_active) &&
@@ -253,8 +259,9 @@ export default function LiveUsers(props: ScreenProps & AccountManager & {
             <div className="border-t border-line p-4"><Pager total={list.data.total} page={page} onPage={setPage} /></div>
           </>}
         </section>
-        {selected !== null && <UserDetails key={selected} {...props} id={selected} roles={roles.data} branches={branches.data}
+        {selected !== null && <UserDetails key={selected} {...props} id={selected} editing={editing} onEditingChange={setEditing} roles={roles.data} branches={branches.data}
           onClose={() => setSelected(null)} onChanged={saved} onAccountAction={openAccountAction} />}
+        </div>
       </>}
     </> : <>
       <RemoteState {...branches} />
@@ -347,8 +354,8 @@ function RoleCard({ role, token, onUnauthorized, onView }: Pick<ScreenProps, "to
   </article>;
 }
 
-function UserDetails({ id, roles, branches, onClose, onChanged, onAccountAction, ...props }: ScreenProps & AccountManager & {
-  id: number; roles?: CatalogItem[]; branches?: CatalogItem[];
+function UserDetails({ id, editing, onEditingChange, roles, branches, onClose, onChanged, onAccountAction, ...props }: ScreenProps & AccountManager & {
+  id: number; editing: boolean; onEditingChange: (value: boolean) => void; roles?: RoleCatalogItem[]; branches?: CatalogItem[];
   onClose: () => void; onChanged: (notice: string) => void;
   onAccountAction: (kind: AccountAction, user: User) => void;
 }) {
@@ -357,7 +364,7 @@ function UserDetails({ id, roles, branches, onClose, onChanged, onAccountAction,
   const profile = useResource<User>(url, token, onUnauthorized);
   const actualRoles = useResource<CatalogItem[]>(url + "/roles", token, onUnauthorized);
   const history = useResource<Assignment[]>(url + "/assignments", token, onUnauthorized);
-  const [action, setAction] = useState<"edit" | BranchAction | null>("edit");
+  const [action, setAction] = useState<BranchAction | null>(null);
   const user = profile.data;
   const canManage = !!user && canManageAccount(user, props);
 
@@ -369,36 +376,60 @@ function UserDetails({ id, roles, branches, onClose, onChanged, onAccountAction,
     onChanged(message);
   }
 
-  if (action === "edit") {
-    if (user && !canManage) return <RecordDialog title="Editar usuario" onClose={onClose}>
+  if (editing) {
+    if (user && !canManage) return <RecordDialog title="Editar usuario" onClose={() => onEditingChange(false)}>
       <p className="text-sm text-muted-foreground">No tienes permiso para editar esta cuenta.</p>
     </RecordDialog>;
     return user
       ? <UserEditor {...props} user={user} roles={props.currentRole === "SUPER_ADMIN" ? roles : roles?.filter((role) => !isAdministrativeRole(role.code))}
           canChangePassword={canManage}
-          onClose={onClose}
-          onDetails={() => setAction(null)} onSaved={() => { refreshed("Usuario actualizado."); onClose(); }} />
-      : <RecordDialog title="Editar usuario" onClose={onClose}><RemoteState {...profile} /></RecordDialog>;
+          onClose={() => onEditingChange(false)}
+          onDetails={() => onEditingChange(false)} onSaved={() => { refreshed("Usuario actualizado."); onEditingChange(false); }} />
+      : <RecordDialog title="Editar usuario" onClose={() => onEditingChange(false)}><RemoteState {...profile} /></RecordDialog>;
   }
 
-  return <RecordDialog title={user ? displayName(user) : "Ficha de usuario"} onClose={onClose}>
-    {user && <div className="flex items-center gap-3">
-      <span aria-hidden="true" className="grid size-11 shrink-0 place-items-center rounded-full bg-brand-action font-bold text-white">
-        {user.first_name.charAt(0)}{user.last_name.charAt(0)}
-      </span>
-      <p className="text-sm font-semibold text-muted-foreground">{user.username}</p>
-    </div>}
+  const assignedRoles = actualRoles.data ?? user?.roles ?? [];
+  const grantedPermissions = new Map<string, string>();
+  for (const assignedRole of assignedRoles) {
+    for (const permission of roles?.find((role) => role.code === assignedRole.code)?.permissions ?? []) {
+      if (permission.granted) grantedPermissions.set(permission.code, permission.name);
+    }
+  }
+
+  return <aside id="user-detail" aria-labelledby="user-detail-title"
+    className="min-w-0 self-start space-y-4 rounded-2xl border border-border bg-card p-5">
+    <header className="flex items-center justify-between gap-3">
+      <h2 id="user-detail-title" className="font-bold">Detalle de Usuario</h2>
+      <button type="button" className="grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-secondary"
+        aria-label="Cerrar detalle de usuario" onClick={onClose}>
+        <span aria-hidden="true" className="material-symbols-outlined text-[18px]">close</span>
+      </button>
+    </header>
     <RemoteState {...profile} />
     {user && <>
-      <dl className="grid gap-2 text-sm sm:grid-cols-2">
-        {[["Estado", user.is_active ? "Activo" : "Inactivo"], ["Código de empleado", user.employee_code],
-          ["Correo", user.email], ["Sucursal actual", user.current_assignment?.branch.name ?? "Sin asignación"],
-          ["Roles", (actualRoles.data ?? user.roles).map((item) => item.name).join(", ") || "Sin rol"]].map(([label, value]) =>
-          <div key={label} className="rounded-xl bg-surface-soft p-3"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="break-words font-semibold">{value || "—"}</dd></div>)}
-      </dl>
-      <RemoteState {...actualRoles} />
+      <div className="flex flex-col items-center pt-2 text-center">
+        <span aria-hidden="true" className="mb-2 grid size-16 place-items-center rounded-full bg-brand-action text-2xl font-bold text-white">
+          {user.first_name.charAt(0)}{user.last_name.charAt(0)}
+        </span>
+        <p className="break-all font-bold">{displayName(user)}</p>
+        <p className="break-all text-sm text-muted-foreground">{user.email || user.username}</p>
+        <div className="mt-2 flex flex-wrap justify-center gap-1">
+          {assignedRoles.map((role) => <RoleBadge key={role.id} role={role} />)}
+        </div>
+      </div>
+      <section className="space-y-2 border-t border-line pt-4" aria-labelledby="user-permissions-title">
+        <h3 id="user-permissions-title" className="text-xs font-semibold uppercase text-muted-foreground">Permisos asignados</h3>
+        <RemoteState {...actualRoles} />
+        {grantedPermissions.size > 0 ? <ul className="space-y-2">
+          {[...grantedPermissions].map(([code, name]) => <li key={code}
+            className="flex items-center gap-2 rounded-xl bg-secondary px-3 py-2 text-xs">
+            <span aria-hidden="true" className="material-symbols-outlined text-[16px] text-brand-text">check_circle</span>{name}
+          </li>)}
+        </ul> : roles && actualRoles.data && <p className="text-sm text-muted-foreground">Sin permisos asignados.</p>}
+      </section>
+      {canManage && <button type="button" className={primary + " w-full"} aria-haspopup="dialog"
+        onClick={() => onEditingChange(true)}>Editar Usuario</button>}
       {!action && <div className="flex flex-wrap gap-2">
-        {canManage && <button type="button" className={primary} onClick={() => setAction("edit")}>Editar usuario</button>}
         {canManage && (user.id !== props.currentUserId || !user.is_active) && <button type="button" className={button} aria-haspopup="dialog" onClick={() => onAccountAction(user.is_active ? "deactivate" : "activate", user)}>{user.is_active ? "Desactivar usuario" : "Activar usuario"}</button>}
         {user.is_active && permissions.includes("ASSIGN_USER_BRANCH") &&
           <button type="button" className={button} onClick={() => setAction("assign")}>Asignar sucursal</button>}
@@ -408,19 +439,26 @@ function UserDetails({ id, roles, branches, onClose, onChanged, onAccountAction,
       {(action === "assign" || action === "transfer") && <BranchForm {...props} userId={id} branches={branches}
         allowAssign={action === "assign"} allowTransfer={action === "transfer"} onSaved={refreshed} onClose={() => setAction(null)} />}
     </>}
-    <div className="space-y-2 border-t border-border pt-3 text-sm">
-      <h3 className="font-semibold">Historial de asignaciones</h3>
+
+    <details className="space-y-2 border-t border-border pt-3 text-sm">
+      <summary className="cursor-pointer font-semibold">Ficha e historial de asignaciones</summary>
+      {user && <dl className="space-y-1 text-muted-foreground">
+        <div><dt className="inline font-semibold">Usuario </dt><dd className="inline">{user.username}</dd></div>
+        <div><dt className="inline font-semibold">Estado </dt><dd className="inline">{user.is_active ? "Activo" : "Inactivo"}</dd></div>
+        <div><dt className="inline font-semibold">Código de empleado </dt><dd className="inline">{user.employee_code || "—"}</dd></div>
+        <div><dt className="inline font-semibold">Sucursal </dt><dd className="inline">{user.current_assignment?.branch.name || "Sin asignación"}</dd></div>
+      </dl>}
       <RemoteState {...history} />
       {history.data && (history.data.length ? <ul className="space-y-2">{history.data.map((item) =>
         <li key={item.id}><span className="font-medium">{item.branch.name}</span> · {assignmentStatus[item.status] ?? item.status}
           <span className="block text-muted-foreground">{formatDate(item.valid_from)} a {item.valid_until ? formatDate(item.valid_until) : "sin fecha de fin"}{item.reason ? ` · ${item.reason}` : ""}</span></li>
       )}</ul> : <p className="text-muted-foreground">Este usuario no tiene asignaciones.</p>)}
-    </div>
-  </RecordDialog>;
+    </details>
+  </aside>;
 }
 
-function UserEditor({ user, roles, branches, token, onUnauthorized, onSaved, onClose, onDetails, canChangePassword = false }: ScreenProps & {
-  user?: User; roles?: CatalogItem[]; branches?: CatalogItem[];
+export function UserEditor({ user, roles, branches, initialBranch, token, onUnauthorized, onSaved, onClose, onDetails, canChangePassword = false }: ScreenProps & {
+  user?: User; roles?: CatalogItem[]; branches?: CatalogItem[]; initialBranch?: CatalogItem;
   onSaved: (user: User) => void; onClose: () => void; onDetails?: () => void; canChangePassword?: boolean;
 }) {
   const mutation = useMutation(onUnauthorized);
@@ -444,7 +482,7 @@ function UserEditor({ user, roles, branches, token, onUnauthorized, onSaved, onC
           role_code: roleCode || undefined, password: canChangePassword && password ? password : undefined }
       : { ...values, email: values.email || null, employee_code: values.employee_code || null,
           password,
-          role_code: roleCode || null, branch_id: branchId || null };
+          role_code: roleCode || null, branch_id: initialBranch?.id ?? (branchId || null) };
     if (user && Object.values(data).every((value) => value === undefined)) { onClose(); return; }
     void mutation.run(() => api<User>(user ? `/users/${user.id}` : "/users", {
       method: user ? "PATCH" : "POST", body: JSON.stringify(data),
@@ -485,7 +523,8 @@ function UserEditor({ user, roles, branches, token, onUnauthorized, onSaved, onC
         <Field label="Confirmar contraseña"><input className={control} type="password" name="confirm_password" minLength={8} maxLength={256} autoComplete="new-password" /></Field>
         {passwordError && <p role="alert" className="text-sm text-danger-text sm:col-span-2">{passwordError}</p>}
       </fieldset>}
-      {!user && branches && <Field label="Sucursal inicial"><select className={control} name="branch_id" defaultValue="">
+      {!user && initialBranch && <Field label="Sucursal inicial"><input className={control} value={initialBranch.name} readOnly /></Field>}
+      {!user && !initialBranch && branches && <Field label="Sucursal inicial"><select className={control} name="branch_id" defaultValue="">
         <option value="">Sin sucursal inicial</option>{branches.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select></Field>}
     </div>

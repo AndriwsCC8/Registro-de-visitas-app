@@ -1,6 +1,6 @@
 import { useState } from "react";
-import RecordDialog from "./RecordDialog";
-import { button, control, displayName, formatDate, pageQuery, Pager, RemoteState, statuses, useResource, type CatalogItem, type Page, type ScreenProps, type Visit } from "./liveRecords";
+import { UserEditor } from "./LiveUsers";
+import { button, displayName, primary, pageQuery, Pager, RemoteState, statuses, useResource, type CatalogItem, type Page, type ScreenProps, type Visit } from "./liveRecords";
 
 interface Reception extends CatalogItem {
   region: string | null;
@@ -13,6 +13,7 @@ interface ReceptionUser {
   first_name: string;
   last_name: string;
   username: string;
+  email: string | null;
   is_active: boolean;
   roles: CatalogItem[];
 }
@@ -35,6 +36,9 @@ export default function LiveReceptions({ token, permissions, onUnauthorized }: S
   const term = normalize(search.trim());
   const visible = branches.data?.filter((branch) => (!region || branch.region === region) &&
     normalize([branch.name, branch.region, branch.address].join(" ")).includes(term));
+
+  if (selected) return <ReceptionDetails key={selected.id} branch={selected} token={token} permissions={permissions}
+    onUnauthorized={onUnauthorized} onClose={() => setSelected(null)} />;
 
   return <section className="space-y-4 text-foreground" aria-label="Recepciones institucionales">
     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -65,8 +69,6 @@ export default function LiveReceptions({ token, permissions, onUnauthorized }: S
         total={visits.data ? totals.get(branch.code) ?? 0 : undefined}
         inside={active.data ? inside.get(branch.code) ?? 0 : undefined} />)}
     </div>
-    {selected && <ReceptionDetails key={selected.id} branch={selected} token={token} permissions={permissions}
-      onUnauthorized={onUnauthorized} onClose={() => setSelected(null)} />}
   </section>;
 }
 
@@ -78,7 +80,7 @@ function ReceptionCard({ branch, token, permissions, onUnauthorized, total, insi
   const metrics = [["Visitas", total], ["Adentro", inside], ["Usuarios", users.data?.total]] as const;
   return <article className="relative flex flex-col gap-3 rounded-2xl border border-border bg-card p-4 hover:shadow-md focus-within:ring-2 focus-within:ring-ring">
     <h3>
-      <button type="button" onClick={onOpen} aria-haspopup="dialog"
+      <button type="button" onClick={onOpen}
         className="flex w-full items-center gap-3 text-left after:absolute after:inset-0 after:rounded-2xl">
         <span aria-hidden="true" className="grid size-11 shrink-0 place-items-center rounded-xl bg-success-soft text-brand-text">
           <span className="material-symbols-outlined text-[20px]">store</span>
@@ -93,58 +95,122 @@ function ReceptionCard({ branch, token, permissions, onUnauthorized, total, insi
         <dd className="text-sm font-extrabold tabular-nums text-brand-text">{value === undefined ? "—" : number.format(value)}</dd>
       </div>)}
     </dl>
-    {branch.address && <p className="flex items-start gap-2 text-xs text-muted-foreground">
-      <span className="material-symbols-outlined shrink-0 text-[14px]" aria-hidden="true">location_on</span>{branch.address}
-    </p>}
+    <p className="flex items-start gap-2 text-xs text-muted-foreground">
+      <span className="material-symbols-outlined shrink-0 text-[14px]" aria-hidden="true">location_on</span>{branch.address || branch.region || "Ubicación sin registrar"}
+    </p>
   </article>;
 }
+
+const dayInRD = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Santo_Domingo", year: "numeric", month: "2-digit", day: "2-digit" });
+const timeInRD = new Intl.DateTimeFormat("es-DO", { timeZone: "America/Santo_Domingo", hour: "numeric", minute: "2-digit" });
 
 function ReceptionDetails({ branch, token, permissions, onUnauthorized, onClose }: ScreenProps & {
   branch: Reception; onClose: () => void;
 }) {
-  const [tab, setTab] = useState<"visits" | "users">("visits");
-  const [page, setPage] = useState(1);
-  const [status, setStatus] = useState("");
+  const [visitPage, setVisitPage] = useState(1);
+  const [userPage, setUserPage] = useState(1);
+  const [creating, setCreating] = useState(false);
+  const [notice, setNotice] = useState("");
   const canReadUsers = permissions.includes("MANAGE_USERS");
-  const filters = { branch_id: String(branch.id), status };
-  const visits = useResource<Page<Visit>>(tab === "visits" ? "/reports/visits?" + pageQuery(page, filters) : null, token, onUnauthorized);
-  const users = useResource<Page<ReceptionUser>>(tab === "users" && canReadUsers
-    ? "/users?" + pageQuery(page, { branch_id: filters.branch_id }) : null, token, onUnauthorized);
-  const current = tab === "visits" ? visits : users;
+  const canCreate = canReadUsers && permissions.includes("ASSIGN_USER_BRANCH");
+  const branchFilter = { branch_id: String(branch.id) };
+  const start = new Date(dayInRD.format(new Date()) + "T00:00:00-04:00");
+  const end = new Date(start.getTime() + 86_400_000);
+  const visits = useResource<Page<Visit>>("/reports/visits?" + pageQuery(visitPage, {
+    ...branchFilter, date_from: start.toISOString(), date_to: end.toISOString(),
+  }), token, onUnauthorized);
+  const active = useResource<Page<Visit>>("/reports/visits?" + new URLSearchParams({ ...branchFilter, status: "ACTIVE", page_size: "1" }), token, onUnauthorized);
+  const users = useResource<Page<ReceptionUser>>(canReadUsers
+    ? "/users?" + pageQuery(userPage, branchFilter) : null, token, onUnauthorized);
+  const receptionists = useResource<Page<ReceptionUser>>(canReadUsers
+    ? "/users?" + new URLSearchParams({ ...branchFilter, role_code: "RECEPTIONIST", page_size: "1" }) : null, token, onUnauthorized);
+  const roles = useResource<CatalogItem[]>(canCreate && creating ? "/roles" : null, token, onUnauthorized);
+  const metrics = [
+    ["Visitas Hoy", visits.data?.total, "badge"],
+    ["En Instalaciones", active.data?.total, "how_to_reg"],
+    ["Recepcionistas Asignados", receptionists.data?.total, "groups"],
+  ] as const;
 
-  return <RecordDialog title={branch.name} onClose={onClose}>
-    <div className="space-y-1 text-sm text-muted-foreground">
-      {branch.region && <p>{branch.region}</p>}
-      {branch.address && <p>{branch.address}</p>}
-      {branch.phone && <p>{branch.phone}</p>}
+  return <section className="space-y-5 text-foreground" aria-labelledby="reception-title">
+    <header className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex items-center gap-3">
+        <button type="button" onClick={onClose} aria-label="Volver a todas las recepciones" title="Volver a todas las recepciones"
+          className="grid size-9 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-secondary">
+          <span className="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_back</span>
+        </button>
+        <div>
+          <h2 id="reception-title" className="text-lg font-bold">{branch.name}</h2>
+          <p className="text-xs text-muted-foreground">{[branch.address || branch.region || "Ubicación sin registrar", branch.phone].filter(Boolean).join(" · ")}</p>
+        </div>
+      </div>
+      {canCreate && <button type="button" className={primary + " inline-flex items-center gap-2"} aria-haspopup="dialog"
+        onClick={() => { setNotice(""); setCreating(true); }}>
+        <span className="material-symbols-outlined text-[18px]" aria-hidden="true">person_add</span>
+        Nuevo Usuario en esta Recepción
+      </button>}
+    </header>
+    {notice && <p role="status" className="text-sm text-brand-text">{notice}</p>}
+    <RemoteState {...active} />
+    <RemoteState {...receptionists} />
+    <div className="grid gap-4 sm:grid-cols-3">
+      {metrics.map(([label, total, icon]) => <article key={label} className="flex items-center gap-3 rounded-2xl border border-border bg-card p-4">
+        <span className="material-symbols-outlined grid size-10 shrink-0 place-items-center rounded-xl bg-success-soft text-brand-text" aria-hidden="true">{icon}</span>
+        <div><p className="text-xl font-extrabold">{total === undefined ? "—" : number.format(total)}</p>
+          <p className="text-xs text-muted-foreground">{label}</p></div>
+      </article>)}
     </div>
-    <div className="flex flex-wrap gap-2" aria-label="Datos de la recepción">
-      {([["visits", "Visitas"], ["users", "Usuarios asignados"]] as const).filter(([key]) => key !== "users" || canReadUsers)
-        .map(([key, label]) => <button key={key} type="button" className={button} aria-pressed={tab === key}
-          onClick={() => { setTab(key); setPage(1); }}>{label}</button>)}
-      {tab === "visits" && <select className={control + " !w-auto"} aria-label="Estado de visita" value={status}
-        onChange={(event) => { setStatus(event.target.value); setPage(1); }}>
-        <option value="">Todos los estados</option>
-        {Object.entries(statuses).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-      </select>}
+    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(18rem,24%)]">
+      <section className="min-w-0 overflow-hidden rounded-2xl border border-border bg-card shadow-sm" aria-label="Visitas de esta Recepción">
+        <h3 className="border-b border-border px-5 py-4 font-semibold">Visitas de esta Recepción</h3>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-surface-raised text-xs text-muted-foreground"><tr>
+              {["ID", "Visitante", "Identificación", "Persona a quien visita", "Hora", "Estado"].map((label) =>
+                <th className="whitespace-nowrap px-4 py-3 font-semibold" scope="col" key={label}>{label}</th>)}
+            </tr></thead>
+            <tbody>
+              {visits.data?.items.map((visit) => <tr key={visit.id} className="border-t border-line">
+                <td className="whitespace-nowrap px-4 py-3 font-mono text-xs">V-{String(visit.id).padStart(5, "0")}</td>
+                <td className="px-4 py-3 font-semibold">{displayName(visit.visitor)}</td>
+                <td className="px-4 py-3 text-muted-foreground">{visit.visitor.identification || "—"}</td>
+                <td className="px-4 py-3">{visit.visited_person || "—"}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-xs text-muted-foreground">{timeInRD.format(new Date(visit.entry_at))}</td>
+                <td className="px-4 py-3"><StatusBadge label={statuses[visit.status] ?? visit.status} active={visit.status === "ACTIVE"} /></td>
+              </tr>)}
+              {(visits.loading || visits.error) && <tr><td colSpan={6} className="p-5"><RemoteState {...visits} /></td></tr>}
+              {visits.data?.total === 0 && <tr><td colSpan={6} className="px-4 py-10 text-center text-muted-foreground">
+                <span className="material-symbols-outlined mb-3 block text-[32px]" aria-hidden="true">event_busy</span>
+                Sin visitas registradas en esta recepción hoy
+              </td></tr>}
+            </tbody>
+          </table>
+        </div>
+        {!!visits.data?.total && <div className="border-t border-line p-4"><Pager page={visitPage} total={visits.data.total} onPage={setVisitPage} /></div>}
+      </section>
+      <section className={card + " space-y-4 shadow-sm"} aria-label="Usuarios de esta Recepción">
+        <h3 className="font-semibold">Usuarios de esta Recepción</h3>
+        <RemoteState {...users} />
+        {users.data?.total === 0 && <p className="text-sm text-muted-foreground">No hay usuarios asignados.</p>}
+        {!!users.data?.items.length && <ul className="space-y-2">{users.data.items.map((user) =>
+          <li key={user.id} className="flex flex-wrap items-center gap-3 rounded-xl bg-surface-raised p-3 text-sm">
+            <span className="grid size-9 shrink-0 place-items-center rounded-full bg-brand-action font-bold text-white" aria-hidden="true">
+              {user.first_name.charAt(0)}{user.last_name.charAt(0)}
+            </span>
+            <div className="min-w-0 flex-1 break-words"><p className="font-semibold">{displayName(user)}</p>
+              <p className="text-xs text-muted-foreground">{user.email || user.username}</p></div>
+            <StatusBadge label={user.is_active ? "Activo" : "Inactivo"} active={user.is_active} />
+          </li>)}</ul>}
+        {!!users.data?.total && <Pager page={userPage} total={users.data.total} onPage={setUserPage} />}
+      </section>
     </div>
-    <RemoteState {...current} />
-    {current.data?.total === 0 && <p className="text-sm text-muted-foreground">{tab === "visits" ? "No hay visitas para esta selección." : "No hay usuarios asignados."}</p>}
-    {tab === "visits" && !!visits.data?.items.length && <ul className="divide-y divide-[#E8EFF8]">
-      {visits.data.items.map((visit) => <li key={visit.id} className="space-y-1 py-3 text-sm">
-        <p className="font-bold">#{visit.id} · {displayName(visit.visitor)}</p>
-        <p>{visit.reason.name} · {statuses[visit.status] ?? visit.status}</p>
-        <p className="text-muted-foreground">Entrada {formatDate(visit.entry_at)} · Salida {formatDate(visit.exit_at)}</p>
-        {visit.visited_person && <p className="text-muted-foreground">Anfitrión: {visit.visited_person}</p>}
-        {visit.destination && <p className="text-muted-foreground">Destino: {visit.destination}</p>}
-      </li>)}
-    </ul>}
-    {tab === "users" && !!users.data?.items.length && <ul className="divide-y divide-[#E8EFF8]">
-      {users.data.items.map((user) => <li key={user.id} className="space-y-1 py-3 text-sm">
-        <p className="font-bold">{displayName(user)} · {user.username}</p>
-        <p className="text-muted-foreground">{user.roles.map((role) => role.name).join(", ") || "Sin rol"} · {user.is_active ? "Activo" : "Inactivo"}</p>
-      </li>)}
-    </ul>}
-    {!!current.data?.total && <Pager page={page} total={current.data.total} onPage={setPage} />}
-  </RecordDialog>;
+    {creating && <UserEditor token={token} permissions={permissions} onUnauthorized={onUnauthorized} initialBranch={branch}
+      roles={roles.data} onClose={() => setCreating(false)} onSaved={() => {
+        setCreating(false); setUserPage(1); users.reload(); receptionists.reload(); setNotice("Usuario creado en esta recepción.");
+      }} />}
+  </section>;
+}
+
+function StatusBadge({ label, active }: { label: string; active: boolean }) {
+  return <span className={"whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold " +
+    (active ? "bg-success-soft text-brand-text" : "bg-neutral-soft text-muted-foreground")}>{label}</span>;
 }

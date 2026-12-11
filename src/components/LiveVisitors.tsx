@@ -2,8 +2,8 @@ import NewVisitorFields, { newVisitorPayload } from "./NewVisitorFields";
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../api";
 import RecordDialog from "./RecordDialog";
-import { button, control, displayName, Field, formatDate, pageQuery, Pager, primary,
-  RemoteState, statuses, useMutation, useResource, type CatalogItem, type Page, type ScreenProps, type Visit, type Visitor } from "./liveRecords";
+import { button, control, displayName, Field, pageQuery, Pager, primary,
+  RemoteState, useMutation, useResource, type CatalogItem, type Page, type ScreenProps, type Visit, type Visitor } from "./liveRecords";
 
 export default function LiveVisitors({ token, permissions, onUnauthorized, role }: ScreenProps & { role: string | null }) {
   const canRead = permissions.includes("VIEW_VISITORS");
@@ -136,14 +136,10 @@ export default function LiveVisitors({ token, permissions, onUnauthorized, role 
         <Pager page={page} total={list.data.total} onPage={setPage} />
       </>}
     </section>}
-    {selected && !form && <RecordDialog title={history ? "Historial de visitas" : "Perfil de Visitante"} onClose={() => { if (!mutation.pending) select(null); }}>
-      {history ? <>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="font-bold">{displayName(selected)}</h3>
-          <button type="button" className={button} onClick={() => setHistory(false)}>Volver al perfil</button>
-        </div>
-        <VisitorHistory key={selected.id} visitorId={selected.id} token={token} onUnauthorized={onUnauthorized} />
-      </> : <>
+    {selected && !form && history && <VisitorHistory key={selected.id} visitor={selected} token={token}
+      onUnauthorized={onUnauthorized} onClose={() => setHistory(false)} />}
+    {selected && !form && !history && <RecordDialog title="Perfil de Visitante" appearance="profile"
+      onClose={() => { if (!mutation.pending) select(null); }}>
       <header className="flex items-center gap-4">
         <span aria-hidden="true" className="grid size-16 shrink-0 place-items-center rounded-full bg-brand-action text-xl font-bold text-white">
           {selected.first_name.charAt(0)}{selected.last_name.charAt(0)}
@@ -157,11 +153,12 @@ export default function LiveVisitors({ token, permissions, onUnauthorized, role 
       <dl className="grid grid-cols-2 gap-3 text-sm">
         {[
           ["Identificación", selected.identification], ["Teléfono", selected.contact_masked ? null : selected.phone],
-          ["Empresa", selected.company], ["Estado", selected.is_active ? "Activo" : "Inactivo"],
+          ["Correo Electrónico", selected.contact_masked ? null : selected.email], ["Empresa", selected.company],
           ...(canSeeHistory ? [
-            ["Total de visitas en la sucursal", profileVisits.data?.total],
-            ["Última visita en la sucursal", profileVisits.data ? formatDate(profileVisits.data.items[0]?.entry_at ?? null) : null],
+            ["Total Visitas", profileVisits.data?.total ?? selected.branch_visit_count],
+            ["Última Visita", lastVisitLabel(profileVisits.data?.items[0]?.entry_at ?? selected.last_branch_visit_at)],
           ] : []),
+          ["Estado", selected.is_active ? "Activo" : "Bloqueado"],
         ].map(([label, value]) => <div key={label} className="rounded-xl bg-surface-soft p-3">
           <dt className="text-xs text-muted-foreground">{label}</dt><dd className="break-words font-semibold">{value ?? "—"}</dd>
         </div>)}
@@ -169,18 +166,21 @@ export default function LiveVisitors({ token, permissions, onUnauthorized, role 
       {canSeeHistory && <RemoteState {...profileVisits} />}
       {selected.contact_masked && <p className="text-sm text-muted-foreground">Datos de contacto protegidos.</p>}
       {mutation.error && <p role="alert" className="text-sm text-danger-text">{mutation.error}</p>}
-      <div className="flex flex-wrap gap-2">
+      <div className="grid grid-cols-2 gap-3">
+        {canSeeHistory && <button type="button" className={button + " rounded-xl py-2.5"} disabled={mutation.pending} onClick={() => setHistory(true)}>
+          Ver Historial
+        </button>}
         {canUpdate && <>
-          <button type="button" className={primary} disabled={mutation.pending} onClick={() => setForm("edit")}>Editar visitante</button>
-          <button type="button" className={button} disabled={mutation.pending} onClick={toggleActive}>
-            {selected.is_active ? "Desactivar visitante" : "Activar visitante"}
+          <button type="button" className={(selected.is_active
+            ? "rounded-xl bg-red-600 px-3 py-2.5 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
+            : primary + " rounded-xl py-2.5")} disabled={mutation.pending} onClick={toggleActive}>
+            {selected.is_active ? "Bloquear" : "Activar visitante"}
+          </button>
+          <button type="button" className={button + " col-span-2 rounded-xl py-2.5"} disabled={mutation.pending} onClick={() => setForm("edit")}>
+            Editar visitante
           </button>
         </>}
-        {canSeeHistory && <button type="button" className={button} disabled={mutation.pending} onClick={() => setHistory(true)}>
-          Ver historial
-        </button>}
       </div>
-      </>}
     </RecordDialog>}
   </div>;
 }
@@ -318,17 +318,51 @@ function VisitorForm({ visitor, token, onUnauthorized, onSaved, onClose }: Omit<
   </RecordDialog>;
 }
 
-function VisitorHistory({ visitorId, token, onUnauthorized }: { visitorId: number; token: string; onUnauthorized: () => void }) {
+const historyDate = new Intl.DateTimeFormat("es-DO", { day: "2-digit", month: "short", year: "numeric", timeZone: "America/Santo_Domingo" });
+const historyTime = new Intl.DateTimeFormat("es-DO", { hour: "2-digit", minute: "2-digit", hour12: true, timeZone: "America/Santo_Domingo" });
+
+function VisitorHistory({ visitor, token, onUnauthorized, onClose }: Pick<ScreenProps, "token" | "onUnauthorized"> & {
+  visitor: Visitor; onClose: () => void;
+}) {
   const [page, setPage] = useState(1);
-  const history = useResource<Page<Visit>>("/visits?" + pageQuery(page, { visitor_id: String(visitorId) }), token, onUnauthorized);
-  return <div className="space-y-2 border-t border-border pt-3 text-sm">
-    <h3 className="font-semibold">Historial en la sucursal</h3>
+  const history = useResource<Page<Visit>>("/visits?" + pageQuery(page, { visitor_id: String(visitor.id) }), token, onUnauthorized);
+  const total = history.data?.total ?? visitor.branch_visit_count;
+  const subtitle = displayName(visitor) + (total == null ? "" : total === 1 ? " · 1 visita total" : ` · ${total} visitas totales`);
+  return <RecordDialog title="Historial de Visitas" subtitle={subtitle} appearance="history" onClose={onClose}>
     <RemoteState {...history} />
     {history.data && <>
-      {history.data.items.length ? <ul className="space-y-1">{history.data.items.map((visit) =>
-        <li key={visit.id}>{formatDate(visit.entry_at)} · {visit.reason.name} · {statuses[visit.status] ?? visit.status}</li>
-      )}</ul> : <p className="text-muted-foreground">No hay visitas de esta persona en la sucursal.</p>}
-      <Pager page={page} total={history.data.total} onPage={setPage} />
+      {history.data.items.length ? <ul className="space-y-3">{history.data.items.map((visit) => {
+        const details = visit.registration_details;
+        const equipment = details?.equipment?.map((item) =>
+          [item.type, item.brand, item.model, item.serial, item.description].filter(Boolean).join(" ")).filter(Boolean).join(", ");
+        return <li key={visit.id} className="space-y-3 rounded-xl border border-border p-4 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 font-bold">
+              <span className="material-symbols-outlined text-[16px] text-brand-text" aria-hidden="true">event</span>
+              <time dateTime={visit.entry_at}>{historyDate.format(new Date(visit.entry_at))}</time>
+            </h3>
+            {details?.badge_number && <span className="rounded bg-info-soft px-2 py-0.5 font-mono text-xs text-brand-text">{details.badge_number}</span>}
+          </div>
+          <dl className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
+            {[
+              ["Entrada", historyTime.format(new Date(visit.entry_at))],
+              ["Salida", visit.exit_at ? historyTime.format(new Date(visit.exit_at)) : null],
+              ["Piso", details?.floor],
+              ["Persona a quien visita", visit.visited_person],
+              ["Departamento", details?.department ?? visit.destination],
+              ["Gerencia", details?.management],
+              ["Motivo", visit.reason.name],
+            ].map(([label, value]) => <div key={label} className="min-w-0">
+              <dt className="text-muted-foreground">{label}</dt><dd className="break-words font-semibold">{value || "—"}</dd>
+            </div>)}
+          </dl>
+          {equipment && <p className="flex items-start gap-2 rounded-lg bg-success-soft px-3 py-2 text-xs text-brand-text">
+            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">work</span>
+            <span className="min-w-0 break-words">Trajo equipo: {equipment}</span>
+          </p>}
+        </li>;
+      })}</ul> : <p className="text-sm text-muted-foreground">No hay visitas de esta persona en la sucursal.</p>}
+      {history.data.total > history.data.items.length && <Pager page={page} total={history.data.total} onPage={setPage} />}
     </>}
-  </div>;
+  </RecordDialog>;
 }
